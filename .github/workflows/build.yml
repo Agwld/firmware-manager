@@ -24,9 +24,10 @@ jobs:
         run: |
           git clone --depth 1 --filter=blob:none --sparse https://github.com/feaser/openblt.git /tmp/openblt
           git -C /tmp/openblt sparse-checkout set Host/Source/LibOpenBLT
-          cmake -S /tmp/openblt/Host/Source/LibOpenBLT -B /tmp/bltbuild -DBUILD_SHARED=ON
-          cmake --build /tmp/bltbuild -j
-          mkdir -p /tmp/bltlib && cp "$(find / -name libopenblt.so -newer /tmp/bltbuild/CMakeCache.txt 2>/dev/null | head -1)" /tmp/bltlib/
+          # LibOpenBLT's CMake writes its output three levels above the build dir (Host/).
+          cmake -S /tmp/openblt/Host/Source/LibOpenBLT -B /tmp/openblt/Host/Source/LibOpenBLT/build -DBUILD_SHARED=ON
+          cmake --build /tmp/openblt/Host/Source/LibOpenBLT/build -j
+          mkdir -p /tmp/bltlib && cp /tmp/openblt/Host/libopenblt.so /tmp/bltlib/
       - run: pip install -e ".[dev]"
       - run: python -m pytest -q
         env:
