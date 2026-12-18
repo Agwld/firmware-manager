@@ -1,20 +1,18 @@
-"""Main window: home page and per-board firmware manager in a stack."""
+"""Main window: carbon header, home page or board page, carbon status bar."""
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
-from PySide6.QtWidgets import (
-    QFileDialog, QHBoxLayout, QLabel, QMainWindow, QMessageBox, QPushButton, QStackedWidget,
-    QVBoxLayout, QWidget,
-)
+from PySide6.QtWidgets import QApplication, QFileDialog, QMainWindow, QMessageBox, QStackedWidget, QVBoxLayout
 
 from .. import __version__
-from ..config import APP_NAME, BACKENDS, TRANSPORTS
+from ..config import APP_NAME, KNOWN_CAN_DEVICES, TRANSPORTS
+from . import terms, theme
+from .batch import BatchFlashDialog
 from .board_page import BoardPage
-from .dialogs import BoardDialog, SettingsDialog, SuitesDialog
+from .chrome import Background, Footer, Header
+from .dialogs import BoardDialog, HistoryDialog, SettingsDialog, SuitesDialog
 from .home import HomePage
 from .state import AppState
-from .theme import ACCENT, MUTED
 
 
 class MainWindow(QMainWindow):
@@ -22,75 +20,90 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.state = state
         self.setWindowTitle(f"{APP_NAME} {__version__}")
-        self.resize(1240, 820)
+        self.resize(1280, 800)
+        self.setMinimumSize(980, 680)
+        theme.apply(QApplication.instance(), state.settings.theme)
 
-        # slim header: wordmark left, a few quiet links right
-        header = QWidget()
-        header.setFixedHeight(58)
-        hl = QHBoxLayout(header)
-        hl.setContentsMargins(56, 0, 40, 0)
-        brand = QPushButton("SUFST")
-        brand.setObjectName("link")
-        brand.setCursor(Qt.PointingHandCursor)
-        brand.setStyleSheet(f"color:{ACCENT}; font-size:17pt; font-weight:900; letter-spacing:2px; padding:0;")
-        brand.clicked.connect(self.go_home)
-        hl.addWidget(brand)
-        sub = QLabel("FIRMWARE")
-        sub.setStyleSheet(f"color:{MUTED}; font-size:9pt; font-weight:700; letter-spacing:3px; padding-top:6px;")
-        hl.addWidget(sub)
-        hl.addStretch()
-        self.sync_lbl = QLabel()
-        self.sync_lbl.setObjectName("muted")
-        hl.addWidget(self.sync_lbl)
-        hl.addSpacing(10)
-        for text, tip, fn in (
-            ("Sync", "Pull the team's changes now", lambda: self.state.sync()),
-            ("Check for updates", "Look for new releases on GitHub", lambda: self.state.refresh_releases()),
-            ("Export", "Export the flash history as CSV", self._export),
-            ("Settings", "Connection, GitHub and sharing", self.open_settings),
-        ):
-            b = QPushButton(text)
-            b.setObjectName("link")
-            b.setToolTip(tip)
-            b.setCursor(Qt.PointingHandCursor)
-            b.clicked.connect(fn)
-            hl.addWidget(b)
-        self.link_lbl = QLabel()  # kept for status text; shown in the status bar
-        state.sync_status.connect(self.sync_lbl.setText)
+        self.header = Header([("packages", terms.SETS), ("history", "History"), ("settings", "Settings")],
+                             state.settings.theme)
+        self.header.home.connect(self.go_home)
+        self.header.nav.connect(self._nav)
+        self.header.mode_changed.connect(self.set_mode)
 
         self.stack = QStackedWidget()
         self.home = HomePage(state)
         self.page = BoardPage(state)
         self.stack.addWidget(self.home)
         self.stack.addWidget(self.page)
-        central = QWidget()
+        self.footer = Footer()
+
+        central = Background()
         cl = QVBoxLayout(central)
         cl.setContentsMargins(0, 0, 0, 0)
         cl.setSpacing(0)
-        cl.addWidget(header)
+        cl.addWidget(self.header)
         cl.addWidget(self.stack, 1)
+        cl.addWidget(self.footer)
         self.setCentralWidget(central)
 
         self.home.open_board.connect(self.open_board)
         self.home.add_board.connect(self.add_board)
         self.home.edit_board.connect(self.edit_board)
-        self.home.manage_suites.connect(lambda: SuitesDialog(self.state, self).exec())
+        self.home.manage_suites.connect(self.open_packages)
+        self.home.open_history.connect(self.open_history)
+        self.home.flash_boards.connect(self.flash_boards)
         self.page.back.connect(self.go_home)
         self.page.edit_board.connect(self.edit_board)
         self.page.open_settings.connect(self.open_settings)
-        state.message.connect(lambda m: self.statusBar().showMessage(m, 8000))
+        state.sync_status.connect(self.footer.sync.setText)
+        state.message.connect(self._toast)
+        state.suites_changed.connect(self._update_footer)
 
-        self._update_link_label()
-        self.statusBar().setSizeGripEnabled(False)
+        self._update_footer()
         state.refresh_releases()
         state.sync()
 
-    def _update_link_label(self) -> None:
-        s = self.state.settings
-        t = dict(TRANSPORTS).get(s.transport, s.transport)
-        extra = f" · {s.can_device} @ {s.can_bitrate // 1000}k" if s.transport == "can" else ""
-        self.link_lbl.setText(f"  {t}{extra} · {dict(BACKENDS).get(s.backend, s.backend)}")
+    # ------------------------------------------------------------------ chrome
+    def _toast(self, text: str) -> None:
+        self.footer.target.setToolTip(text)
+        self.footer.sync.setToolTip(text)
 
+    def _update_footer(self) -> None:
+        s = self.state.settings
+        if s.backend == "simulated":
+            self.footer.set_link("Simulator", "no hardware", None)
+        elif s.transport == "can":
+            name = dict(KNOWN_CAN_DEVICES).get(s.can_device, s.can_device)
+            self.footer.set_link(name.split(" (")[0], f"channel {s.can_channel}", None)
+        else:
+            self.footer.set_link(dict(TRANSPORTS).get(s.transport, s.transport), "", None)
+        if s.transport == "can":
+            self.footer.bus.setText(f"CAN-S · {s.can_bitrate / 1e6:g} Mbit/s" if s.can_bitrate >= 1e6
+                                    else f"CAN-S · {s.can_bitrate // 1000} kbit/s")
+        elif s.transport == "net":
+            self.footer.bus.setText(f"TCP {s.net_address}:{s.net_port}")
+        elif s.transport == "rs232":
+            self.footer.bus.setText(f"{s.serial_port} · {s.serial_baud} baud")
+        else:
+            self.footer.bus.setText("USB")
+        active = self.state.suites.active
+        self.footer.target.setText(f"{terms.SET}: {active.name}" if active else f"No {terms.set_} picked")
+
+    def set_mode(self, mode: str) -> None:
+        self.state.settings.theme = mode
+        self.state.settings.save()
+        theme.apply(QApplication.instance(), mode)
+        self.header.refresh()
+        self.footer.restyle()
+        self._update_footer()
+        self.home.restyle()
+        self.page.restyle()
+        self.centralWidget().update()
+
+    def _nav(self, key: str) -> None:
+        {"packages": self.open_packages, "history": self.open_history, "settings": self.open_settings}[key]()
+
+    # ------------------------------------------------------------------ pages
     def go_home(self) -> None:
         if self.page.busy():
             return
@@ -101,6 +114,18 @@ class MainWindow(QMainWindow):
         self.page.show_board(board_id)
         self.stack.setCurrentWidget(self.page)
 
+    def open_packages(self) -> None:
+        SuitesDialog(self.state, self).exec()
+
+    def open_history(self) -> None:
+        HistoryDialog(self.state, self).exec()
+
+    def flash_boards(self, board_ids: list) -> None:
+        if self.page.busy():
+            QMessageBox.information(self, "Busy", "A board is being flashed already.")
+            return
+        BatchFlashDialog(self.state, board_ids, self).exec()
+
     def open_settings(self) -> None:
         if self.page.busy():
             QMessageBox.information(self, "Busy", "Settings can't change during a flash.")
@@ -108,7 +133,7 @@ class MainWindow(QMainWindow):
         dlg = SettingsDialog(self.state.settings, self)
         if dlg.exec():
             self.state.settings = dlg.apply()
-            self._update_link_label()
+            self._update_footer()
             if self.page.board_id:
                 self.page.reload()
             self.state.refresh_releases()
@@ -139,11 +164,10 @@ class MainWindow(QMainWindow):
             self.page.board_id = new.id
         self.state.refresh_releases(new.id)
 
-    def _export(self) -> None:
+    def export_history(self) -> None:
         path, _ = QFileDialog.getSaveFileName(self, "Export flash history", "flash-history.csv", "CSV (*.csv)")
         if path:
             self.state.history.export_csv(path)
-            self.statusBar().showMessage(f"Saved {path}", 5000)
 
     def closeEvent(self, e):
         if self.page.busy():

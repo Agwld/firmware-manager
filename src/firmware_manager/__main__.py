@@ -16,13 +16,10 @@ def main(argv: list[str] | None = None) -> int:
     from .config import APP_NAME, Settings
     from .ui.main_window import MainWindow
     from .ui.state import AppState
-    from .ui.theme import STYLESHEET, apply_palette
 
     app = QApplication([sys.argv[0], *qt_args])
     app.setApplicationName(APP_NAME)
     app.setStyle("Fusion")
-    app.setStyleSheet(STYLESHEET)
-    apply_palette(app)
 
     settings = Settings.load()
     if args.simulate:

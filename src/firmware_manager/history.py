@@ -170,6 +170,10 @@ class History:
     def for_board(self, board_id: str, limit: int = 200) -> list[FlashRecord]:
         return self._rows("board_id=?", (board_id,), limit=limit)
 
+    def recent(self, limit: int = 20) -> list[FlashRecord]:
+        """Latest flash attempts across every board, newest first."""
+        return self._rows(limit=limit)
+
     def current(self, board_id: str) -> FlashRecord | None:
         """The last successful flash, across every PC: what we believe is on the board now."""
         rows = self._rows("board_id=? AND success=1", (board_id,), limit=1)

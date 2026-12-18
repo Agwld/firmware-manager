@@ -1,4 +1,6 @@
-"""Settings, board editor and suite editor dialogs."""
+"""Settings, board editor, firmware package and history dialogs.
+
+Firmware packages are stored as "suites" in code and in the shared state repo."""
 
 from __future__ import annotations
 
@@ -19,6 +21,7 @@ from ..config import (
     images_dir, node_of, user_data_dir, validate_boards,
 )
 from ..suites import IGNORE, Suite
+from . import terms
 
 BITRATES = [1_000_000, 500_000, 250_000, 125_000]
 
@@ -129,7 +132,7 @@ class SettingsDialog(QDialog):
         f3.addRow("", self.prerelease)
         self.state_repo = QLineEdit(settings.state_repo)
         self.state_repo.setPlaceholderText("e.g. Agwld/sufst-car-state  (blank = this PC only)")
-        self.state_repo.setToolTip("Private repo that keeps boards, suites and flash history the same "
+        self.state_repo.setToolTip("Private repo that keeps boards, firmware packages and flash history the same "
                                    "on every PC. The token needs read/write (Contents) access to it.")
         f3.addRow("Shared state repo", self.state_repo)
         lay.addWidget(gh)
@@ -385,17 +388,17 @@ class BoardDialog(QDialog):
 
 
 class SuiteEditor(QDialog):
-    """Pick a target version per board for one suite."""
+    """Pick a target version per board for one firmware package."""
 
     def __init__(self, suite: Suite, boards: list[Board], releases: dict, parent=None):
         super().__init__(parent)
-        self.setWindowTitle("Edit suite")
+        self.setWindowTitle(f"Edit {terms.set_}")
         self.setMinimumWidth(520)
         self.suite = suite
         lay = QVBoxLayout(self)
         f = QFormLayout()
         self.name = QLineEdit(suite.name)
-        self.name.setPlaceholderText("e.g. Silverstone 2027")
+        self.name.setPlaceholderText("e.g. FSG Endurance")
         f.addRow("Name", self.name)
         lay.addLayout(f)
         self.table = QTableWidget(len(boards), 2)
@@ -407,7 +410,7 @@ class SuiteEditor(QDialog):
             self.table.setItem(i, 0, QTableWidgetItem(b.name))
             c = QComboBox()
             c.setEditable(True)
-            c.addItem("(not part of suite)", IGNORE)
+            c.addItem(f"(not in this {terms.set_})", IGNORE)
             for r in releases.get(b.id) or []:
                 c.addItem(r.tag, r.tag)
             want = suite.versions.get(b.id, IGNORE)
@@ -426,7 +429,7 @@ class SuiteEditor(QDialog):
 
     def _save(self) -> None:
         if not self.name.text().strip():
-            QMessageBox.warning(self, "Name", "Give the suite a name.")
+            QMessageBox.warning(self, "Name", f"Give the {terms.set_} a name.")
             return
         self.suite.name = self.name.text().strip()
         versions = {}
@@ -441,11 +444,11 @@ class SuitesDialog(QDialog):
     def __init__(self, state, parent=None):
         super().__init__(parent)
         self.state = state
-        self.setWindowTitle("Firmware suites")
+        self.setWindowTitle(f"Firmware {terms.sets_}")
         self.setMinimumSize(460, 360)
         lay = QVBoxLayout(self)
-        info = QLabel("A suite is the set of firmware versions the whole car should run, e.g. for an event. "
-                      "The home page checks every board against the active suite.")
+        info = QLabel(f"A firmware {terms.set_} is the set of versions the whole car should run, e.g. for an "
+                      f"event. The home page checks every board against the active {terms.set_}.")
         info.setWordWrap(True)
         info.setObjectName("muted")
         lay.addWidget(info)
@@ -459,7 +462,7 @@ class SuitesDialog(QDialog):
             b.clicked.connect(fn)
             row.addWidget(b)
         snap = QPushButton("Snapshot car")
-        snap.setToolTip("New suite from what is on the car now")
+        snap.setToolTip(f"New {terms.set_} from what is on the car now")
         snap.clicked.connect(self._snapshot)
         row.addWidget(snap)
         lay.addLayout(row)
@@ -484,7 +487,7 @@ class SuitesDialog(QDialog):
         dlg = SuiteEditor(suite, self.state.boards, self.state.releases, self)
         if dlg.exec():
             self.state.suites.upsert(dlg.suite)
-            self.state.suites_edited(f"Save suite {dlg.suite.name}")
+            self.state.suites_edited(f"Save {terms.set_} {dlg.suite.name}")
             self._fill()
 
     def _new(self) -> None:
@@ -499,14 +502,14 @@ class SuitesDialog(QDialog):
         s = self._current()
         if s:
             self.state.suites.set_active(s.id)
-            self.state.suites_edited(f"Activate suite {s.name}")
+            self.state.suites_edited(f"Activate {terms.set_} {s.name}")
             self._fill()
 
     def _delete(self) -> None:
         s = self._current()
-        if s and QMessageBox.question(self, "Delete", f"Delete suite {s.name}?") == QMessageBox.Yes:
+        if s and QMessageBox.question(self, "Delete", f"Delete the {s.name} {terms.set_}?") == QMessageBox.Yes:
             self.state.suites.delete(s.id)
-            self.state.suites_edited(f"Delete suite {s.name}")
+            self.state.suites_edited(f"Delete {terms.set_} {s.name}")
             self._fill()
 
     def _snapshot(self) -> None:
@@ -515,3 +518,60 @@ class SuitesDialog(QDialog):
             cur = self.state.history.current(b.id)
             versions[b.id] = cur.tag if cur else IGNORE
         self._open_editor(Suite(id="", name="", versions=versions))
+
+
+# --------------------------------------------------------------------------- history
+
+
+class HistoryDialog(QDialog):
+    """Every flash on every board, newest first, from this PC and the team."""
+
+    def __init__(self, state, parent=None):
+        super().__init__(parent)
+        self.state = state
+        self.setWindowTitle("Flash history")
+        self.resize(860, 520)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(20, 18, 20, 16)
+        names = {b.id: b.name for b in state.boards}
+        recs = state.history.recent(1000)
+        cols = ["When", "Board", "Version", "Result", "Link", "By", "Message"]
+        self.table = QTableWidget(len(recs), len(cols))
+        self.table.setHorizontalHeaderLabels(cols)
+        self.table.verticalHeader().hide()
+        self.table.setShowGrid(False)
+        self.table.setEditTriggers(QTableWidget.NoEditTriggers)
+        self.table.setSelectionMode(QTableWidget.NoSelection)
+        self.table.horizontalHeader().setSectionResizeMode(6, QHeaderView.Stretch)
+        for i, r in enumerate(recs):
+            vals = [r.finished_at.astimezone().strftime("%d %b %Y  %H:%M"), names.get(r.board_id, r.board_id),
+                    r.tag, "Verified" if r.success else "Failed",
+                    {"can": "CAN-S"}.get(r.transport, r.transport.upper()), f"{r.user} on {r.host}", r.message]
+            for c, v in enumerate(vals):
+                it = QTableWidgetItem(v)
+                if c == 3:
+                    it.setForeground(QColor("#34c759" if r.success else "#ff5a52"))
+                if c == 2:
+                    it.setToolTip(f"SHA-256 {r.sha256}")
+                self.table.setItem(i, c, it)
+        self.table.resizeColumnsToContents()
+        self.table.horizontalHeader().setSectionResizeMode(6, QHeaderView.Stretch)
+        lay.addWidget(self.table, 1)
+        if not recs:
+            empty = QLabel("No flashes recorded yet.")
+            empty.setObjectName("muted")
+            lay.addWidget(empty)
+        row = QHBoxLayout()
+        export = QPushButton("Export CSV…")
+        export.clicked.connect(self._export)
+        row.addWidget(export)
+        row.addStretch()
+        close = QPushButton("Close")
+        close.clicked.connect(self.accept)
+        row.addWidget(close)
+        lay.addLayout(row)
+
+    def _export(self) -> None:
+        path, _ = QFileDialog.getSaveFileName(self, "Export flash history", "flash-history.csv", "CSV (*.csv)")
+        if path:
+            self.state.history.export_csv(path)

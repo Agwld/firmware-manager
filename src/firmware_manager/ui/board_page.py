@@ -1,4 +1,4 @@
-"""Board page: a detail screen with one big flash button and a clean list of versions."""
+"""Board page: the board, what is on it, one flash button, and its versions and history."""
 
 from __future__ import annotations
 
@@ -6,18 +6,19 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QColor
+from PySide6.QtCore import QRectF
+from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import (
-    QAbstractItemView, QFileDialog, QHBoxLayout, QHeaderView, QLabel, QMessageBox, QPlainTextEdit,
+    QAbstractItemView, QFileDialog, QFrame, QHBoxLayout, QHeaderView, QLabel, QMessageBox, QPlainTextEdit,
     QProgressBar, QPushButton, QStackedWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
-from ..config import BACKENDS, TRANSPORTS
+from ..config import BACKENDS, KNOWN_CAN_DEVICES, TRANSPORTS
 from ..github import Release, version_key
 from ..status import latest_release
-from .home import Art, ago
+from . import terms, theme
+from .home import ago, paint_board_art
 from .state import AppState
-from .theme import MUTED, SOFT, TEXT, style_pill
 from .workers import FlashRun
 
 
@@ -33,6 +34,21 @@ def _first_line(text: str) -> str:
     return ""
 
 
+class BoardArt(QWidget):
+    """The board render (or stand-in), borderless."""
+
+    def __init__(self, board, w: int = 280, h: int = 190):
+        super().__init__()
+        self.board = board
+        self.setFixedSize(w, h)
+
+    def paintEvent(self, _e):
+        p = QPainter(self)
+        p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
+        paint_board_art(p, QRectF(self.rect()), self.board)
+        p.end()
+
+
 class BoardPage(QWidget):
     back = Signal()
     edit_board = Signal(str)
@@ -45,7 +61,7 @@ class BoardPage(QWidget):
         self.run: FlashRun | None = None
 
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(56, 18, 56, 20)
+        outer.setContentsMargins(64, 18, 64, 20)
         outer.setSpacing(0)
 
         # top row -------------------------------------------------------------
@@ -67,8 +83,11 @@ class BoardPage(QWidget):
         outer.addSpacing(22)
 
         # hero ------------------------------------------------------------------
-        hero = QHBoxLayout()
-        hero.setSpacing(34)
+        self.hero_box = QFrame()
+        self.hero_box.setObjectName("panel")
+        hero = QHBoxLayout(self.hero_box)
+        hero.setContentsMargins(24, 22, 28, 22)
+        hero.setSpacing(30)
         self.art_holder = QVBoxLayout()
         hero.addLayout(self.art_holder)
         info = QVBoxLayout()
@@ -96,17 +115,16 @@ class BoardPage(QWidget):
         buttons = QHBoxLayout()
         buttons.setSpacing(12)
         self.flash_btn = QPushButton()
-        self.flash_btn.setObjectName("play")
+        self.flash_btn.setObjectName("primary")
+        self.flash_btn.setMinimumWidth(170)
         self.flash_btn.setCursor(Qt.PointingHandCursor)
         self.flash_btn.clicked.connect(self._flash_selected)
         buttons.addWidget(self.flash_btn)
         self.local_btn = QPushButton("Flash a file")
-        self.local_btn.setObjectName("secondary")
         self.local_btn.setCursor(Qt.PointingHandCursor)
         self.local_btn.clicked.connect(self._flash_local)
         buttons.addWidget(self.local_btn)
         self.cancel_btn = QPushButton("Cancel")
-        self.cancel_btn.setObjectName("secondary")
         self.cancel_btn.clicked.connect(self._cancel)
         self.cancel_btn.hide()
         buttons.addWidget(self.cancel_btn)
@@ -116,7 +134,7 @@ class BoardPage(QWidget):
 
         self.link_btn = QPushButton()
         self.link_btn.setObjectName("link")
-        self.link_btn.setStyleSheet(f"color:{MUTED}; padding-left:0; text-align:left;")
+        self.link_btn.setStyleSheet("padding-left:0; text-align:left;")
         self.link_btn.setCursor(Qt.PointingHandCursor)
         self.link_btn.setToolTip("Change how the PC connects to the car")
         self.link_btn.clicked.connect(self.open_settings)
@@ -144,20 +162,23 @@ class BoardPage(QWidget):
         self.flash_box.hide()
         info.addWidget(self.flash_box)
         hero.addLayout(info, 1)
-        outer.addLayout(hero)
+        outer.addWidget(self.hero_box)
 
         self.log = QPlainTextEdit()
         self.log.setReadOnly(True)
         self.log.setMaximumBlockCount(5000)
         self.log.setFixedHeight(150)
-        self.log.setStyleSheet("font-family: Consolas, 'Cascadia Mono', monospace; font-size: 9pt; "
-                               f"color:{SOFT}; border:none; background:#0b0b0b;")
+        self.log.setStyleSheet("font-family: Consolas, 'Cascadia Mono', monospace; font-size: 9pt;")
         self.log.hide()
         outer.addSpacing(10)
         outer.addWidget(self.log)
-        outer.addSpacing(26)
+        outer.addSpacing(20)
 
         # versions / history --------------------------------------------------
+        self.list_box = QFrame()
+        self.list_box.setObjectName("panel")
+        box = QVBoxLayout(self.list_box)
+        box.setContentsMargins(22, 12, 22, 12)
         tabs = QHBoxLayout()
         self.tab_versions = QPushButton("Versions")
         self.tab_history = QPushButton("History")
@@ -166,8 +187,8 @@ class BoardPage(QWidget):
             b.clicked.connect(lambda _c=False, i=i: self._show_tab(i))
             tabs.addWidget(b)
         tabs.addStretch()
-        outer.addLayout(tabs)
-        outer.addSpacing(8)
+        box.addLayout(tabs)
+        box.addSpacing(4)
 
         self.pages = QStackedWidget()
         rel = QWidget()
@@ -205,7 +226,8 @@ class BoardPage(QWidget):
         self.hist.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.hist.setSelectionMode(QAbstractItemView.NoSelection)
         self.pages.addWidget(self.hist)
-        outer.addWidget(self.pages, 1)
+        box.addWidget(self.pages, 1)
+        outer.addWidget(self.list_box, 1)
         self._show_tab(0)
 
         state.releases_changed.connect(self._maybe_reload)
@@ -246,11 +268,12 @@ class BoardPage(QWidget):
             w = self.art_holder.takeAt(0).widget()
             if w:
                 w.deleteLater()
-        self.art_holder.addWidget(Art(b, 190), 0, Qt.AlignTop)
+        self.art_holder.addWidget(BoardArt(b), 0, Qt.AlignVCenter)
         self.art_holder.addStretch()
         self.title.setText(b.name)
         bits = [b.description] if b.description else []
-        bits.append(f"<a style='color:{SOFT}; text-decoration:none' href='https://github.com/{b.repo}'>{b.repo}</a>")
+        bits.append(f"<a style='color:{theme.P.muted}; text-decoration:none' "
+                    f"href='https://github.com/{b.repo}'>{b.repo}</a>")
         if b.mcu:
             bits.append(b.mcu)
         self.subtitle.setText("  ·  ".join(bits))
@@ -269,21 +292,28 @@ class BoardPage(QWidget):
         s = self.state.settings
         st = self.state.status(b.id)
         cur = self.state.history.current(b.id)
-        style_pill(self.pill, st.label, st.color)
+        P = theme.P
+        bg, fg = theme.chip_colors(st.state.value)
+        self.pill.setText(st.label)
+        self.pill.setStyleSheet(f"QLabel {{ background:{bg}; color:{fg}; border:1px solid transparent; "
+                                "border-radius:12px; padding:0 11px; font-size:9pt; font-weight:600; }")
+        self.pill.setFixedHeight(24)
         if cur:
-            text = (f"<span style='color:{TEXT}; font-weight:700'>{cur.tag}</span>"
-                    f"<span style='color:{MUTED}'>&nbsp;&nbsp;on the car · flashed {ago(cur.finished_at)}"
+            text = (f"<span style='color:{P.fg}; font-weight:600'>{cur.tag}</span>"
+                    f"<span style='color:{P.muted}'>&nbsp;&nbsp;on the car · flashed {ago(cur.finished_at)}"
                     f" by {cur.user or '?'}</span>")
         else:
-            text = f"<span style='color:{MUTED}'>No flash recorded yet</span>"
+            text = f"<span style='color:{P.muted}'>No flash recorded yet</span>"
         wanted, ok = self.state.suite_match(b.id)
         if wanted and not ok:
-            text += f"<span style='color:{MUTED}'> · suite wants {wanted}</span>"
+            text += f"<span style='color:{P.muted}'> · {terms.set_} wants {wanted}</span>"
         self.current_lbl.setText(text)
 
         if s.transport == "can":
             slot = f" · slot {b.can_slot}" if b.can_slot is not None else ""
-            link = f"CAN · {s.can_device} · {s.can_bitrate // 1000} kbit/s{slot}"
+            dev = dict(KNOWN_CAN_DEVICES).get(s.can_device, s.can_device).split(" (")[0]
+            rate = f"{s.can_bitrate / 1e6:g} Mbit/s" if s.can_bitrate >= 1_000_000 else f"{s.can_bitrate // 1000} kbit/s"
+            link = f"CAN-S · {dev} · {rate}{slot}"
         elif s.transport == "usb":
             link = "USB"
         elif s.transport == "net":
@@ -291,7 +321,7 @@ class BoardPage(QWidget):
         else:
             link = f"Serial {s.serial_port} @ {s.serial_baud}"
         backend = "" if s.backend == "libopenblt" else f" · {_label_of(BACKENDS, s.backend)}"
-        self.link_btn.setText(f"⚙  {link}{backend}")
+        self.link_btn.setText(f"{link}{backend}  ·  Change")
 
         self._fill_releases()
         self._fill_history()
@@ -319,7 +349,7 @@ class BoardPage(QWidget):
             if r.prerelease:
                 tags.append("PRE-RELEASE")
             if wanted == r.tag:
-                tags.append("SUITE")
+                tags.append(terms.SET.upper())
             if not asset:
                 tags.append("NO FILE")
             title = r.tag if r.name in ("", r.tag) else f"{r.tag}   {r.name}"
@@ -334,14 +364,14 @@ class BoardPage(QWidget):
             f.setBold(True)
             items[0].setFont(f)
             for it in items[1:]:
-                it.setForeground(QColor(MUTED))
-            items[3].setForeground(QColor(SOFT))
+                it.setForeground(QColor(theme.P.muted))
+            items[3].setForeground(QColor(theme.ACCENT))
             tip = (r.body or "No release notes.") + "\n\nFiles: " + (", ".join(a.name for a in r.assets) or "none")
             for it in items:
                 it.setToolTip(tip)
             if not asset:
                 for it in items:
-                    it.setForeground(QColor("#555555"))
+                    it.setForeground(QColor(theme.P.line))
             for c, it in enumerate(items):
                 self.table.setItem(row, c, it)
         self.table.blockSignals(False)
@@ -369,15 +399,15 @@ class BoardPage(QWidget):
         for i, r in enumerate(recs):
             vals = [
                 r.finished_at.astimezone().strftime("%d %b %Y  %H:%M"), r.tag,
-                "Flashed" if r.success else "Failed", r.transport.upper(),
+                "Verified" if r.success else "Failed", r.transport.upper(),
                 f"{r.user} on {r.host}", r.message,
             ]
             for c, v in enumerate(vals):
                 it = QTableWidgetItem(v)
                 if c == 2:
-                    it.setForeground(QColor("#46d369" if r.success else "#e50914"))
+                    it.setForeground(QColor(theme.GOOD if r.success else theme.BAD))
                 elif c != 1:
-                    it.setForeground(QColor(MUTED))
+                    it.setForeground(QColor(theme.P.muted))
                 if c == 1:
                     it.setToolTip(f"SHA-256 {r.sha256}")
                 self.hist.setItem(i, c, it)
@@ -406,11 +436,11 @@ class BoardPage(QWidget):
         if busy:
             self.flash_btn.setText("Flashing…")
         elif r and cur and cur.tag == r.tag:
-            self.flash_btn.setText(f"▶   Reflash {r.tag}")
+            self.flash_btn.setText(f"Reflash {r.tag}")
         elif r:
-            self.flash_btn.setText(f"▶   Flash {r.tag}")
+            self.flash_btn.setText(f"Flash {r.tag}")
         else:
-            self.flash_btn.setText("▶   Flash")
+            self.flash_btn.setText("Flash")
         self.local_btn.setEnabled(not busy)
         self.refresh_btn.setEnabled(not busy)
         self.cancel_btn.setVisible(busy)
@@ -517,6 +547,10 @@ class BoardPage(QWidget):
             QMessageBox.information(self, "Flash in progress", "Wait for the flash to finish or cancel it first.")
             return
         self.back.emit()
+
+    def restyle(self) -> None:
+        if self.board_id:
+            self.show_board(self.board_id)
 
     def busy(self) -> bool:
         return self.run is not None

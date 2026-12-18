@@ -34,7 +34,9 @@ def window(qtbot, tmp_path, monkeypatch):
 
 def test_home_has_a_tile_per_board(window):
     assert set(window.home.tiles) == {"vcu", "dash"}
-    assert "Update" not in window.home.tiles["vcu"].pill.text()
+    assert window.home.tiles["vcu"].chip() == ("No record", "na")
+    assert not window.home.rail.overflowing  # two boards sit centred
+    assert not window.home.next_btn.isVisible()
 
 
 def test_open_board_and_flash_local_file(window, qtbot, srec, monkeypatch):
@@ -54,12 +56,57 @@ def test_open_board_and_flash_local_file(window, qtbot, srec, monkeypatch):
     cur = window.state.history.current("vcu")
     assert cur and cur.tag == f"local:{Path(fw).name}"
     assert "local" in page.pill.text().lower()
+    assert window.home.recent.grid.count() == 6  # one row in Recent flashes
 
 
-def test_suite_mismatch_shown_on_tile(window):
-    window.state.suites.upsert(Suite(id="", name="Silverstone", versions={"vcu": "v1.0.0"}))
+def test_package_mismatch_shown(window):
+    s = window.state.suites.upsert(Suite(id="", name="FSG Endurance", versions={"vcu": "v1.0.0"}))
+    window.state.suites.set_active(s.id)
     window.state.suites_edited()
-    assert "Suite wants v1.0.0" in window.home.tiles["vcu"].suite.text()
+    assert "Package wants v1.0.0" in window.home.tiles["vcu"].toolTip()
+    panel = window.home.target
+    assert panel.name.text() == "FSG Endurance"
+    assert panel.sub.text() == "0 of 1 boards match"
+    assert panel.flash_btn.text() == "Flash 1 board"
+    assert "FSG Endurance" in window.footer.target.text()
+
+
+def test_package_flash_brings_board_in_line(window, qtbot, monkeypatch, srec):
+    from firmware_manager.ui.batch import BatchFlashDialog
+
+    s = window.state.suites.upsert(Suite(id="", name="FSG Endurance", versions={"vcu": "v1.0.0"}))
+    window.state.suites.set_active(s.id)
+    window.state.suites_edited()
+    fw = srec()
+    monkeypatch.setattr("firmware_manager.ui.workers.GitHubClient.download", lambda *a, **k: fw)
+    dlg = BatchFlashDialog(window.state, ["vcu"], window)
+    assert dlg.go_btn.isEnabled()
+    dlg._start()
+    qtbot.waitUntil(lambda: not dlg.busy(), timeout=20000)
+    assert dlg.results["vcu"] == "ok", dlg.results
+    assert window.state.history.current("vcu").tag == "v1.0.0"
+    assert window.home.target.sub.text() == "1 of 1 boards match"
+
+
+def test_carousel_when_boards_overflow(window, qtbot):
+    from firmware_manager.config import Board, CanIds, can_pair_for_node
+
+    extra = [Board(id=f"b{i}", name=f"Board {i}", repo=f"x/b{i}",
+                   can=CanIds(*can_pair_for_node(2 + i))) for i in range(6)]
+    window.state.boards = window.state.boards + extra
+    window.state.boards_changed.emit()
+    qtbot.waitUntil(lambda: window.home.rail.overflowing)
+    assert window.home.next_btn.isVisible()
+    assert window.home.count.text().endswith("of 8")
+
+
+def test_mode_switch(window):
+    from firmware_manager.ui import theme
+
+    window.set_mode("light")
+    assert theme.P.name == "light" and window.state.settings.theme == "light"
+    window.set_mode("dark")
+    assert theme.P.name == "dark"
 
 
 def test_board_dialog_slot_picker(window):
