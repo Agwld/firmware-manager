@@ -12,7 +12,22 @@ def test_builtin_boards_load():
     assert "vcu" in ids and "dash" in ids
     vcu = next(b for b in boards if b.id == "vcu")
     assert vcu.repo == "sufst/vcu"
-    assert vcu.can.tx_id == 0x667
+    assert (vcu.can.tx_id, vcu.can.rx_id) == (0x7E5, 0x7E6)
+    dash = next(b for b in boards if b.id == "dash")
+    assert (dash.can.tx_id, dash.can.rx_id) == (0x7E7, 0x7E8)
+    assert dash.links == ["can"]
+
+
+def test_reserved_ids_rejected():
+    with pytest.raises(ValueError, match="repeater"):
+        validate_boards([Board(id="r", name="R", repo="x/r", can=CanIds(0x7E1, 0x7E2))])
+
+
+def test_next_node_suggestion():
+    from firmware_manager.ui.dialogs import BoardDialog
+
+    b = BoardDialog._suggest_new(load_boards())
+    assert (b.can.tx_id, b.can.rx_id) == (0x7E9, 0x7EA)
 
 
 def test_roundtrip_text():
@@ -30,9 +45,9 @@ def test_save_then_load_prefers_user_file():
 
 
 def test_duplicate_can_ids_rejected():
-    a = Board(id="a", name="A", repo="x/a", can=CanIds(0x667, 0x7E1))
-    b = Board(id="b", name="B", repo="x/b", can=CanIds(0x667, 0x7E2))
-    with pytest.raises(ValueError, match="0x667"):
+    a = Board(id="a", name="A", repo="x/a", can=CanIds(0x7E5, 0x7E6))
+    b = Board(id="b", name="B", repo="x/b", can=CanIds(0x7E5, 0x7E8))
+    with pytest.raises(ValueError, match="0x7E5"):
         validate_boards([a, b])
 
 

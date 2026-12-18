@@ -32,11 +32,21 @@ def user_data_dir() -> Path:
 
 # --------------------------------------------------------------------------- boards
 
+# Bootloader ids on CAN-S: node n -> CMD 0x7E5 + 2n, RESP CMD + 1 (up to 0x7FE).
+CAN_ID_BASE = 0x7E5
+CAN_ID_LAST = 0x7FE
+RESERVED_CAN_IDS = {0x7E1: "CAN-S repeater heartbeat", 0x7E4: "shared bootloader trigger"}
+
+
+def can_pair_for_node(n: int) -> tuple[int, int]:
+    cmd = CAN_ID_BASE + 2 * n
+    return cmd, cmd + 1
+
 
 @dataclass
 class CanIds:
-    tx_id: int = 0x667  # PC -> board
-    rx_id: int = 0x7E1  # board -> PC
+    tx_id: int = 0x7E5  # CMD, PC -> board
+    rx_id: int = 0x7E6  # RESP, board -> PC
     extended: bool = False
 
 
@@ -52,6 +62,10 @@ class Board:
     can: CanIds = field(default_factory=CanIds)
     connect_mode: int = 0
     image: str = ""  # file name inside user_data_dir()/images
+    links: list[str] = field(default_factory=lambda: ["can", "usb"])  # how it can be flashed
+
+    def supports(self, transport: str) -> bool:
+        return transport in self.links
 
     def to_dict(self) -> dict:
         d = {
@@ -59,6 +73,7 @@ class Board:
             "asset": self.asset, "mcu": self.mcu, "color": self.color,
             "can": {"tx_id": self.can.tx_id, "rx_id": self.can.rx_id, "extended": self.can.extended},
             "connect_mode": self.connect_mode,
+            "links": list(self.links),
         }
         if self.image:
             d["image"] = self.image
@@ -82,12 +97,13 @@ class Board:
             mcu=str(d.get("mcu", "")),
             color=str(d.get("color", "#2f80ed")),
             can=CanIds(
-                tx_id=int(can.get("tx_id", 0x667)),
-                rx_id=int(can.get("rx_id", 0x7E1)),
+                tx_id=int(can.get("tx_id", 0x7E5)),
+                rx_id=int(can.get("rx_id", 0x7E6)),
                 extended=bool(can.get("extended", False)),
             ),
             connect_mode=int(d.get("connect_mode", 0)),
             image=str(d.get("image", "") or ""),
+            links=[str(x) for x in (d.get("links") or ["can", "usb"])],
         )
 
 
@@ -142,6 +158,9 @@ def validate_boards(boards: list[Board]) -> None:
             raise ValueError(f"Duplicate board id '{b.id}' in boards.yaml")
         seen_ids.add(b.id)
         for cid in (b.can.tx_id, b.can.rx_id):
+            if not b.can.extended and cid in RESERVED_CAN_IDS:
+                raise ValueError(f"CAN id 0x{cid:X} ({b.name}) is reserved for the "
+                                 f"{RESERVED_CAN_IDS[cid]}.")
             key = (cid, b.can.extended)
             if key in seen_can and seen_can[key] != b.id:
                 raise ValueError(

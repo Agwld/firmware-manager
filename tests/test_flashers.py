@@ -8,14 +8,14 @@ from firmware_manager.config import Board, CanIds, Settings
 from firmware_manager.flasher import FlashError, FlashJob, PrintReporter, make_flasher
 from firmware_manager.flasher.bootcommander import OutputParser, build_args
 
-BOARD = Board(id="vcu", name="VCU", repo="sufst/vcu", can=CanIds(0x667, 0x7E1), connect_mode=1)
+BOARD = Board(id="vcu", name="VCU", repo="sufst/vcu", can=CanIds(0x7E5, 0x7E6), connect_mode=1)
 
 
 def test_bootcommander_args_can():
     s = Settings(transport="can", can_device="kvaser_canlib", can_channel=1, can_bitrate=1_000_000)
     args = build_args(FlashJob(BOARD, Path("fw.srec"), s))
     assert "-t=xcp_can" in args and "-d=kvaser_canlib" in args and "-c=1" in args
-    assert "-b=1000000" in args and "-tid=667" in args and "-rid=7e1" in args and "-cm=1" in args
+    assert "-b=1000000" in args and "-tid=7e5" in args and "-rid=7e6" in args and "-cm=1" in args
     assert args[-1] == "fw.srec"
 
 

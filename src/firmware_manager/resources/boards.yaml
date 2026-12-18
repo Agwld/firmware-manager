@@ -12,14 +12,15 @@
 #                 one .srec also works)
 #   mcu           informational only
 #   color         tile accent colour
-#   can.tx_id     CAN id the PC sends XCP commands on (OpenBLT BOOT_COM_CAN_RX_MSG_ID)
-#   can.rx_id     CAN id the board answers on      (OpenBLT BOOT_COM_CAN_TX_MSG_ID)
+#   can.tx_id     CMD id, PC -> board (OpenBLT BOOT_COM_CAN_RX_MSG_ID)
+#   can.rx_id     RESP id, board -> PC (OpenBLT BOOT_COM_CAN_TX_MSG_ID)
 #   can.extended  true for 29-bit ids
-#   connect_mode  XCP CONNECT mode byte. Give every board a different value so a running
-#                 app only jumps to its bootloader when it is the one being addressed.
+#   connect_mode  XCP CONNECT mode byte (0 unless the bootloader expects otherwise)
+#   links         ways this board can be flashed: can, usb, rs232, net
 #
-# Each board MUST have its own tx/rx id pair, otherwise two bootloaders on the same bus
-# would both answer.
+# Each board MUST have its own CMD/RESP pair, otherwise two bootloaders on the same bus
+# would both answer. CAN-S scheme: node n uses CMD = 0x7E5 + 2n, RESP = CMD + 1
+# (0x7E4 is reserved as a shared trigger, 0x7E1 belongs to the CAN-S repeater).
 
 boards:
   - id: vcu
@@ -29,8 +30,9 @@ boards:
     asset: "*.srec"
     mcu: STM32F746ZG
     color: "#2f80ed"
-    can: {tx_id: 0x667, rx_id: 0x7E1, extended: false}
-    connect_mode: 1
+    can: {tx_id: 0x7E5, rx_id: 0x7E6, extended: false}   # node 0
+    connect_mode: 0
+    links: [can, usb]
 
   - id: dash
     name: Dashboard
@@ -39,5 +41,6 @@ boards:
     asset: "*.srec"
     mcu: STM32F746ZGT
     color: "#27ae60"
-    can: {tx_id: 0x668, rx_id: 0x7E2, extended: false}
-    connect_mode: 2
+    can: {tx_id: 0x7E7, rx_id: 0x7E8, extended: false}   # node 1
+    connect_mode: 0
+    links: [can]

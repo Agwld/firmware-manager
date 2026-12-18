@@ -15,8 +15,8 @@ from PySide6.QtWidgets import (
 )
 
 from ..config import (
-    BACKENDS, KNOWN_CAN_DEVICES, TRANSPORTS, Board, CanIds, Settings, images_dir, user_data_dir,
-    validate_boards,
+    BACKENDS, CAN_ID_LAST, KNOWN_CAN_DEVICES, TRANSPORTS, Board, CanIds, Settings, can_pair_for_node,
+    images_dir, user_data_dir, validate_boards,
 )
 from ..suites import IGNORE, Suite
 
@@ -266,7 +266,21 @@ class BoardDialog(QDialog):
         self.cm = QSpinBox()
         self.cm.setRange(0, 255)
         self.cm.setValue(b.connect_mode)
-        cf.addRow("Connect mode (node)", self.cm)
+        cf.addRow("XCP connect mode", self.cm)
+        hint = QLabel("CAN-S scheme: node n uses CMD 0x7E5 + 2n, RESP CMD + 1.")
+        hint.setObjectName("muted")
+        cf.addRow("", hint)
+        self.link_boxes = {}
+        lrow = QHBoxLayout()
+        for key, label in TRANSPORTS:
+            cb = QCheckBox(key.upper() if key != "rs232" else "Serial")
+            cb.setToolTip(label)
+            cb.setChecked(key in b.links)
+            self.link_boxes[key] = cb
+            lrow.addWidget(cb)
+        lw = QWidget()
+        lw.setLayout(lrow)
+        cf.addRow("Can be flashed over", lw)
         lay.addWidget(can)
 
         bb = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
@@ -284,13 +298,13 @@ class BoardDialog(QDialog):
 
     @staticmethod
     def _suggest_new(others: list[Board]) -> Board:
-        used = {(o.can.tx_id) for o in others} | {o.can.rx_id for o in others}
-        tx, rx = 0x667, 0x7E1
-        while tx in used or rx in used:
-            tx += 1
-            rx += 1
-        cm = max([o.connect_mode for o in others] + [0]) + 1
-        return Board(id="", name="", repo="", can=CanIds(tx, rx, False), connect_mode=cm)
+        """Next free node on the CAN-S scheme (CMD 0x7E5 + 2n, RESP CMD + 1)."""
+        used = {o.can.tx_id for o in others} | {o.can.rx_id for o in others}
+        n = 0
+        while any(i in used for i in can_pair_for_node(n)) and can_pair_for_node(n)[1] <= CAN_ID_LAST:
+            n += 1
+        tx, rx = can_pair_for_node(n)
+        return Board(id="", name="", repo="", can=CanIds(tx, rx, False), connect_mode=0)
 
     def _refresh_color(self) -> None:
         self.color_btn.setStyleSheet(f"background:{self.color};")
@@ -332,6 +346,7 @@ class BoardDialog(QDialog):
             asset=self.asset.text().strip() or "*.srec", mcu=self.mcu.text().strip(), color=self.color,
             can=CanIds(self.tx.value(), self.rx.value(), self.ext.isChecked()),
             connect_mode=self.cm.value(), image=self.image,
+            links=[k for k, cb in self.link_boxes.items() if cb.isChecked()] or ["can"],
         )
         try:
             validate_boards(self.others + [board])

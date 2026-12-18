@@ -351,10 +351,20 @@ class BoardPage(QWidget):
         box.setDefaultButton(QMessageBox.Cancel)
         return box.exec() == QMessageBox.Yes
 
+    def _link_ok(self) -> bool:
+        b, t = self.board, self.state.settings.transport
+        if self.state.settings.backend == "simulated" or b.supports(t):
+            return True
+        QMessageBox.warning(
+            self, "Not supported",
+            f"{b.name} can't be flashed over {_label_of(TRANSPORTS, t)}. It supports: "
+            + ", ".join(_label_of(TRANSPORTS, x) for x in b.links) + ". Change it under Connection.")
+        return False
+
     def _flash_selected(self) -> None:
         r = self._selected_release()
         b = self.board
-        if not r or not b or self.run:
+        if not r or not b or self.run or not self._link_ok():
             return
         asset = r.pick_asset(b.asset)
         if not asset:
@@ -365,7 +375,7 @@ class BoardPage(QWidget):
 
     def _flash_local(self) -> None:
         b = self.board
-        if not b or self.run:
+        if not b or self.run or not self._link_ok():
             return
         path, _ = QFileDialog.getOpenFileName(
             self, f"Firmware for {b.name}", "", "S-record (*.srec *.s19 *.s37 *.mot);;All files (*)"
