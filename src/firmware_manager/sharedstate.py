@@ -1,0 +1,187 @@
+"""Share boards, suites and flash history between every PC through a GitHub repo.
+
+Layout of the state repo (a dedicated private repo, e.g. Agwld/sufst-car-state):
+
+    boards.yaml                              board list (same format as the built-in file)
+    suites.json                              firmware suites and which one is active
+    flashes/2026/12/<uid>__<board>.json      one file per flash attempt, never edited
+
+Flash records are new files, so two people flashing at the same time can never conflict.
+boards.yaml and suites.json are written with the blob sha we last saw; if someone else
+changed them in the meantime GitHub refuses the write and we pull their version first.
+
+Everything goes through the REST contents/trees API, so no git install is needed.
+Offline, flashes stay queued in the local database and upload on the next sync.
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import requests
+
+from .config import user_data_dir
+from .github import API
+from .history import FlashRecord, History
+
+BOARDS_PATH = "boards.yaml"
+SUITES_PATH = "suites.json"
+FLASH_DIR = "flashes"
+
+
+class SyncError(RuntimeError):
+    pass
+
+
+class ConflictError(SyncError):
+    pass
+
+
+@dataclass
+class SyncResult:
+    imported: int = 0
+    uploaded: int = 0
+    boards_text: str | None = None   # new remote boards.yaml, if it changed
+    suites_text: str | None = None   # new remote suites.json, if it changed
+    errors: list[str] = field(default_factory=list)
+    missing: list[str] = field(default_factory=list)  # shared files not in the repo yet
+
+
+class _ShaCache:
+    """Remembers the blob sha of the shared files we last pulled/pushed."""
+
+    def __init__(self, path: Path | None = None):
+        self.path = path or user_data_dir() / "sync_state.json"
+        try:
+            self.data = json.loads(self.path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            self.data = {}
+
+    def get(self, repo: str, key: str) -> str | None:
+        return self.data.get(repo, {}).get(key)
+
+    def set(self, repo: str, key: str, sha: str | None) -> None:
+        self.data.setdefault(repo, {})[key] = sha
+        self.path.write_text(json.dumps(self.data, indent=2), encoding="utf-8")
+
+
+class StateRepo:
+    def __init__(self, repo: str, token: str, branch: str = "main",
+                 session: requests.Session | None = None, sha_cache: _ShaCache | None = None,
+                 timeout: float = 15):
+        if "/" not in repo:
+            raise SyncError("State repo must look like owner/name")
+        self.repo, self.branch, self.timeout = repo, branch, timeout
+        self.s = session or requests.Session()
+        self.s.headers.update({
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+            "User-Agent": "SUFST-FirmwareManager",
+        })
+        if token:
+            self.s.headers["Authorization"] = f"Bearer {token}"
+        self.shas = sha_cache or _ShaCache()
+
+    # ------------------------------------------------------------------ low level
+    def _url(self, path: str) -> str:
+        return f"{API}/repos/{self.repo}/{path}"
+
+    def _check(self, resp: requests.Response, what: str) -> None:
+        if resp.status_code in (401, 403):
+            raise SyncError(f"{what}: GitHub refused access ({resp.status_code}). Check the token "
+                            "in Settings has read/write access to the state repo.")
+        if resp.status_code == 404:
+            raise SyncError(f"{what}: {self.repo} not found or the token can't see it.")
+        if resp.status_code in (409, 422) and "sha" in resp.text:
+            raise ConflictError(f"{what}: changed by someone else")
+        if not resp.ok:
+            raise SyncError(f"{what}: GitHub returned {resp.status_code}: {resp.text[:200]}")
+
+    def tree(self) -> dict[str, str]:
+        """path -> blob sha for every file in the repo. Empty for an empty repo."""
+        r = self.s.get(self._url(f"git/trees/{self.branch}?recursive=1"), timeout=self.timeout)
+        if r.status_code in (404, 409):  # 409 = repo has no commits yet
+            probe = self.s.get(self._url(""), timeout=self.timeout)
+            self._check(probe, "Reading state repo")
+            return {}
+        self._check(r, "Reading state repo")
+        return {e["path"]: e["sha"] for e in r.json().get("tree", []) if e.get("type") == "blob"}
+
+    def blob(self, sha: str) -> bytes:
+        r = self.s.get(self._url(f"git/blobs/{sha}"), timeout=self.timeout)
+        self._check(r, "Downloading state file")
+        return base64.b64decode(r.json()["content"])
+
+    def put(self, path: str, content: bytes, message: str, sha: str | None) -> str:
+        body = {"message": message, "content": base64.b64encode(content).decode(), "branch": self.branch}
+        if sha:
+            body["sha"] = sha
+        r = self.s.put(self._url(f"contents/{path}"), json=body, timeout=self.timeout)
+        self._check(r, f"Writing {path}")
+        return r.json()["content"]["sha"]
+
+    # ------------------------------------------------------------------ high level
+    @staticmethod
+    def flash_path(rec: FlashRecord) -> str:
+        t = rec.finished_at
+        return f"{FLASH_DIR}/{t:%Y}/{t:%m}/{rec.uid}__{rec.board_id}.json"
+
+    @staticmethod
+    def uid_from_path(path: str) -> str | None:
+        if not path.startswith(FLASH_DIR + "/") or not path.endswith(".json"):
+            return None
+        return Path(path).stem.split("__")[0]
+
+    def sync(self, history: History, board_names: dict[str, str] | None = None) -> SyncResult:
+        """Pull everything new, then upload queued flashes."""
+        res = SyncResult()
+        tree = self.tree()
+        known = history.uids()
+
+        for path, sha in tree.items():
+            uid = self.uid_from_path(path)
+            if uid is None or uid in known:
+                continue
+            try:
+                rec = FlashRecord.from_json(json.loads(self.blob(sha)), synced=True)
+                if history.insert(rec):
+                    res.imported += 1
+            except (ValueError, KeyError) as exc:
+                res.errors.append(f"Skipped bad record {path}: {exc}")
+
+        for key, path in (("boards", BOARDS_PATH), ("suites", SUITES_PATH)):
+            sha = tree.get(path)
+            if sha is None:
+                res.missing.append(path)
+                self.shas.set(self.repo, key, None)
+            if sha and sha != self.shas.get(self.repo, key):
+                text = self.blob(sha).decode("utf-8")
+                setattr(res, f"{key}_text", text)
+                self.shas.set(self.repo, key, sha)
+
+        remote_uids = {self.uid_from_path(p) for p in tree}
+        for rec in history.unsynced():
+            if rec.uid in remote_uids:
+                history.mark_synced(rec.uid)
+                continue
+            name = (board_names or {}).get(rec.board_id, rec.board_id)
+            verdict = "→" if rec.success else "✗ failed"
+            msg = f"{name} {verdict} {rec.tag} by {rec.user or '?'} via {rec.transport.upper()}"
+            self.put(self.flash_path(rec), json.dumps(rec.to_json(), indent=2).encode(), msg, None)
+            history.mark_synced(rec.uid)
+            res.uploaded += 1
+        return res
+
+    def push_file(self, key: str, path: str, text: str, message: str) -> None:
+        """Write boards.yaml / suites.json. Raises ConflictError if changed remotely."""
+        sha = self.shas.get(self.repo, key)
+        if sha is None:
+            # First write from this PC: the file may already exist remotely.
+            sha = self.tree().get(path)
+            if sha is not None:
+                raise ConflictError(f"{path} already exists in the state repo; pull it first")
+        new_sha = self.put(path, text.encode("utf-8"), message, sha)
+        self.shas.set(self.repo, key, new_sha)

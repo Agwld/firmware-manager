@@ -1,0 +1,43 @@
+# Boards on the car. One tile per entry on the home page.
+#
+# Copy this file to your user config folder (Settings > "Open config folder") to edit it
+# without rebuilding the app. The user copy wins over this built-in one.
+#
+# Fields
+#   id            short unique key, used in the flash history database
+#   name          shown on the tile
+#   description   one line under the name
+#   repo          GitHub "owner/name" that publishes this board's releases
+#   asset         glob for the release asset to flash (.srec preferred; a .zip holding
+#                 one .srec also works)
+#   mcu           informational only
+#   color         tile accent colour
+#   can.tx_id     CAN id the PC sends XCP commands on (OpenBLT BOOT_COM_CAN_RX_MSG_ID)
+#   can.rx_id     CAN id the board answers on      (OpenBLT BOOT_COM_CAN_TX_MSG_ID)
+#   can.extended  true for 29-bit ids
+#   connect_mode  XCP CONNECT mode byte. Give every board a different value so a running
+#                 app only jumps to its bootloader when it is the one being addressed.
+#
+# Each board MUST have its own tx/rx id pair, otherwise two bootloaders on the same bus
+# would both answer.
+
+boards:
+  - id: vcu
+    name: VCU
+    description: Vehicle control unit
+    repo: sufst/vcu
+    asset: "*.srec"
+    mcu: STM32F746ZG
+    color: "#2f80ed"
+    can: {tx_id: 0x667, rx_id: 0x7E1, extended: false}
+    connect_mode: 1
+
+  - id: dash
+    name: Dashboard
+    description: Driver display (LVGL)
+    repo: sufst/dash-firmware-STAG13
+    asset: "*.srec"
+    mcu: STM32F746ZGT
+    color: "#27ae60"
+    can: {tx_id: 0x668, rx_id: 0x7E2, extended: false}
+    connect_mode: 2

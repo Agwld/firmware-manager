@@ -1,23 +1,20 @@
 # Python
 __pycache__/
 *.py[cod]
-*$py.class
+*.egg-info/
 .venv/
 venv/
-env/
+.pytest_cache/
 
-# Node
-node_modules/
-dist/
+# Build output
 build/
+dist/
+
+# OpenBLT binaries are downloaded by tools/fetch_openblt.py
+vendor/
 
 # IDE / OS
 .vscode/
 .idea/
 .DS_Store
 Thumbs.db
-
-# App Data (optional - remove these if you want to track them)
-# SUFST-Desktop/database.json
-# SUFST-Desktop/firmwares/*
-# SUFST-Desktop/images/*

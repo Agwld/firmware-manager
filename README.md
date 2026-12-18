@@ -1,81 +1,142 @@
 # SUFST Firmware Manager
 
-A desktop application designed for the Southampton University Formula Student Team (SUFST) to manage, distribute, and track firmware deployments across the vehicle's PCBs.
+Desktop app for the Southampton University Formula Student Team to see what firmware is on every
+PCB of the car and flash any board over the car's CAN bus (or USB) without opening an enclosure or
+plugging in an ST-Link.
 
-## Overview
+![Home page](docs/home.png)
 
-The SUFST Firmware Manager provides a centralized platform for managing vehicle electronics. It allows team members to deploy firmware to specific boards (e.g., BMS, VCU), pull the latest releases from GitHub, manage local binary imports, and synchronize fleet data in real-time across the team using Firebase.
+## What it does
 
-Built for the rigors of track-side testing and endurance racing, the manager supports offline persistence to ensure reliable operation even without an internet connection.
+- **Home page with one tile per board.** Each tile shows what is on the car, the latest release on
+  GitHub, and a status: *Up to date*, *Update available*, *Last flash failed*, *Local build* or *No record*.
+- **Firmware manager per board.** Lists the board's GitHub releases with notes and assets. Flash
+  any release, or a local `.srec` for testing. Progress, a full log and a cancel button are shown.
+  Downgrades and pre-releases ask for confirmation.
+- **Flash history.** Every attempt is recorded (version, file SHA-256, who, which PC, how, result)
+  and can be exported to CSV.
+- **Firmware suites.** A named set of versions the whole car should run, e.g. "Silverstone 2027".
+  The home page ticks or crosses each board against the active suite. "Snapshot car" makes a suite
+  from what is on the car now.
+- **Shared between everyone.** Boards, suites and history sync through a private GitHub repo, so
+  every copy of the app shows the same state (see below).
+- **Add and edit boards in the app**, with a picture, colour, GitHub repo and CAN ids.
 
-## Features
+![Firmware manager](docs/board.png)
 
-- **Fleet & PCB Management**: Track all vehicle PCBs and their current firmware versions.
-- **GitHub Integration**: Automatically fetch and sync firmware releases directly from SUFST GitHub repositories.
-- **Custom Firmware Imports**: Load `.bin`, `.hex`, or `.srec` files locally for testing experimental builds.
-- **Real-Time Synchronization**: Firebase (Firestore) integration for syncing firmware state and PCB metadata across the engineering team.
-- **Offline Mode**: Local caching mechanism ensures the application remains fully functional at the track without internet access.
-- **Flashing Interface**: Unified interface for flashing firmwares over required interfaces (CAN, SPI, etc.).
+## How flashing works
 
-## Tech Stack
+Every board runs the [OpenBLT](https://github.com/feaser/openblt) bootloader. The app talks to it
+with **LibOpenBLT**, the same library OpenBLT's own **BootCommander** tool is built on, using XCP:
 
-- **Backend**: Python 3 with `pywebview` for the desktop application window and native file system interactions.
-- **Frontend**: Vite-powered web application for a lightweight, highly responsive UI.
-- **Database**: Firebase Firestore (real-time cloud sync) + Local JSON Database (offline persistence).
+| Link | Use | Notes |
+|---|---|---|
+| CAN | Car umbilical, all boards on CAN-S | Any adapter LibOpenBLT supports. On Windows: PEAK PCAN-USB, Kvaser, Vector, IXXAT, Lawicel CANUSB. Default 1 Mbit/s. |
+| USB | Laptop plugged straight into a board | OpenBLT's USB device class (WinUSB) |
+| Serial | UART | |
+| TCP/IP | Future Wi-Fi OTA | |
 
-## Directory Structure
+Three interchangeable backends (Settings → Flashing):
 
-- `SUFST-Desktop/app.py`: Main Python entry point containing the desktop window configuration and local API bindings.
-- `SUFST-Desktop/frontend/`: The Vite web application serving as the UI.
-- `SUFST-Desktop/firmwares/`: Local directory for caching downloaded and custom-imported firmware binaries.
-- `SUFST-Desktop/images/`: Local storage for PCB reference images.
+- **LibOpenBLT (default)**: calls `libopenblt.dll` directly. Mirrors BootCommander's sequence:
+  connect, info-table check, erase in 32 KiB chunks, program in 256 byte chunks, start the new firmware.
+- **BootCommander.exe**: runs the real BootCommander and parses its output, if you want the exact
+  same tool you'd use by hand.
+- **Simulated**: no hardware, for trying the app.
 
-## Setup & Installation
+### One bus, many boards
 
-### Prerequisites
+All boards share CAN-S, so each board's bootloader must use its **own XCP CAN id pair** and its own
+**connect mode** byte. These are set per board in the app (Edit board) and must match the values
+the board's bootloader was built with. The app refuses two boards with the same ids. Defaults:
 
-- Python 3.10+
-- Node.js & npm (for frontend dependencies)
+| Board | PC → board | Board → PC | Connect mode |
+|---|---|---|---|
+| VCU | 0x667 | 0x7E1 | 1 |
+| Dashboard | 0x668 | 0x7E2 | 2 |
 
-### Instructions
+If the board's application doesn't jump to the bootloader on request, the app keeps retrying the
+connect for 30 s so you can power-cycle the board.
 
-1. **Install Python Dependencies**
-   Navigate to the `SUFST-Desktop` directory and install the required Python packages (consider using a virtual environment):
-   ```bash
-   cd SUFST-Desktop
-   pip install -r requirements.txt
-   ```
+## Firmware releases
 
-2. **Install Frontend Dependencies**
-   Navigate to the frontend directory and install NPM packages:
-   ```bash
-   cd SUFST-Desktop/frontend
-   npm install
-   ```
+The app reads GitHub releases from each board's repo and flashes the asset matching the board's
+pattern (default `*.srec`; a `.zip` with a `.srec` inside also works). Releases without a flashable
+file are shown greyed out. Each firmware repo needs a CI job that publishes `.srec` (and `.elf`,
+`.bin`, `.zip`) on every version tag.
 
-3. **Development Mode**
-   To run the application in development mode (with hot-reloading for the frontend):
-   
-   First, start the Vite development server:
-   ```bash
-   cd SUFST-Desktop/frontend
-   npm run dev
-   ```
-   
-   Then, in a separate terminal, launch the Python backend:
-   ```bash
-   cd SUFST-Desktop
-   python app.py
-   ```
+## Shared state
 
-4. **Production Build**
-   To build the application for production deployment:
-   ```bash
-   cd SUFST-Desktop/frontend
-   npm run build
-   ```
-   Once built, running `python app.py` will automatically serve the production assets from the `dist` folder.
+Settings → GitHub → **Shared state repo**, e.g. `Agwld/sufst-car-state` (keep it private). Each user
+needs a GitHub token (fine-grained, *Contents: read and write* on that repo, plus read access to the
+firmware repos) in Settings.
 
-## Usage
+```
+boards.yaml                          board list
+suites.json                          suites and the active suite
+flashes/2026/12/<id>__vcu.json       one file per flash attempt, never edited
+```
 
-When the application launches, it will attempt to sync with the cloud database. If offline, it will use the local cached state. Use the interface to add PCBs, paste GitHub repository links for automatic firmware fetching, or manually import local binary files to deploy to the vehicle.
+- The app pulls on start, every 5 minutes, and after every flash. "Sync now" is in the toolbar.
+- Each flash is a new file and its own commit ("VCU → v2.1.0 by adam via CAN"), so two people
+  flashing at once never conflict and the repo history doubles as an audit log.
+- Offline (at the track), flashes queue locally and upload when you're back online.
+- If two people edit the board list at the same time, the second save is refused, the other
+  version is loaded, and the app asks you to redo the edit.
+- The first PC to use an empty state repo seeds it with its board list.
+
+Without a state repo the app works the same, but only for that PC.
+
+## Running from source
+
+```bash
+pip install -e ".[dev]"
+python tools/fetch_openblt.py      # downloads libopenblt.dll + BootCommander.exe into vendor/openblt
+python -m firmware_manager          # add --simulate to try it without hardware
+```
+
+User data (settings, local history cache, downloaded firmware, board pictures) lives in
+`%LOCALAPPDATA%\SUFST-FirmwareManager`. Settings → "Open data folder" opens it.
+
+## Building the Windows app
+
+```bash
+python tools/fetch_openblt.py
+python -m PyInstaller firmware-manager.spec
+```
+
+The output is `dist/SUFST-FirmwareManager/SUFST-FirmwareManager.exe`. GitHub Actions does this on
+every push and attaches a zip to a GitHub release whenever a `v*` tag is pushed.
+
+## Tests
+
+```bash
+QT_QPA_PLATFORM=offscreen python -m pytest
+```
+
+Includes an end-to-end test that drives the real LibOpenBLT through a complete firmware update
+against a simulated OpenBLT bootloader (`tests/xcp_sim.py`). On Linux, build `libopenblt.so` from
+OpenBLT's `Host/Source/LibOpenBLT` and point `SUFST_FM_OPENBLT_DIR` at it to run that test (CI does
+this).
+
+## Layout
+
+```
+src/firmware_manager/
+  config.py        boards (boards.yaml) and settings
+  github.py        releases and downloads
+  history.py       flash history (SQLite)
+  sharedstate.py   sync through the GitHub state repo
+  suites.py        firmware suites
+  status.py        up to date / update available logic
+  flasher/         libopenblt.py, bootcommander.py, simulated.py
+  ui/              Qt windows and dialogs
+tools/             fetch_openblt.py, PyInstaller launcher
+tests/
+```
+
+## Licence note
+
+OpenBLT, including LibOpenBLT and BootCommander, is GPLv3 (or a commercial licence from Feaser).
+The Windows build bundles those binaries, so if the app is shared outside the team, distribute it
+under GPLv3-compatible terms.

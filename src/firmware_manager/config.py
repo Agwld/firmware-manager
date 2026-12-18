@@ -1,0 +1,216 @@
+"""Board definitions and user settings."""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+from dataclasses import asdict, dataclass, field
+from importlib import resources
+from pathlib import Path
+
+import yaml
+
+APP_NAME = "SUFST Firmware Manager"
+APP_DIR_NAME = "SUFST-FirmwareManager"
+
+
+def user_data_dir() -> Path:
+    """Per-user folder for settings, history and the download cache."""
+    override = os.environ.get("SUFST_FM_HOME")
+    if override:
+        path = Path(override)
+    elif sys.platform == "win32":
+        path = Path(os.environ.get("LOCALAPPDATA", Path.home() / "AppData" / "Local")) / APP_DIR_NAME
+    elif sys.platform == "darwin":
+        path = Path.home() / "Library" / "Application Support" / APP_DIR_NAME
+    else:
+        path = Path(os.environ.get("XDG_DATA_HOME", Path.home() / ".local" / "share")) / APP_DIR_NAME
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+# --------------------------------------------------------------------------- boards
+
+
+@dataclass
+class CanIds:
+    tx_id: int = 0x667  # PC -> board
+    rx_id: int = 0x7E1  # board -> PC
+    extended: bool = False
+
+
+@dataclass
+class Board:
+    id: str
+    name: str
+    repo: str
+    description: str = ""
+    asset: str = "*.srec"
+    mcu: str = ""
+    color: str = "#2f80ed"
+    can: CanIds = field(default_factory=CanIds)
+    connect_mode: int = 0
+    image: str = ""  # file name inside user_data_dir()/images
+
+    def to_dict(self) -> dict:
+        d = {
+            "id": self.id, "name": self.name, "description": self.description, "repo": self.repo,
+            "asset": self.asset, "mcu": self.mcu, "color": self.color,
+            "can": {"tx_id": self.can.tx_id, "rx_id": self.can.rx_id, "extended": self.can.extended},
+            "connect_mode": self.connect_mode,
+        }
+        if self.image:
+            d["image"] = self.image
+        return d
+
+    def image_path(self) -> Path | None:
+        if not self.image:
+            return None
+        p = images_dir() / self.image
+        return p if p.exists() else None
+
+    @staticmethod
+    def from_dict(d: dict) -> "Board":
+        can = d.get("can") or {}
+        return Board(
+            id=str(d["id"]),
+            name=str(d.get("name", d["id"])),
+            repo=str(d["repo"]),
+            description=str(d.get("description", "")),
+            asset=str(d.get("asset", "*.srec")),
+            mcu=str(d.get("mcu", "")),
+            color=str(d.get("color", "#2f80ed")),
+            can=CanIds(
+                tx_id=int(can.get("tx_id", 0x667)),
+                rx_id=int(can.get("rx_id", 0x7E1)),
+                extended=bool(can.get("extended", False)),
+            ),
+            connect_mode=int(d.get("connect_mode", 0)),
+            image=str(d.get("image", "") or ""),
+        )
+
+
+def user_boards_file() -> Path:
+    return user_data_dir() / "boards.yaml"
+
+
+def images_dir() -> Path:
+    p = user_data_dir() / "images"
+    p.mkdir(parents=True, exist_ok=True)
+    return p
+
+
+def boards_to_text(boards: list[Board]) -> str:
+    header = (
+        "# Boards on the car, edited by SUFST Firmware Manager.\n"
+        "# Every board needs its own CAN tx/rx id pair and connect_mode.\n"
+    )
+    return header + yaml.safe_dump({"boards": [b.to_dict() for b in boards]}, sort_keys=False)
+
+
+def boards_from_text(text: str) -> list[Board]:
+    data = yaml.safe_load(text) or {}
+    boards = [Board.from_dict(b) for b in data.get("boards", [])]
+    validate_boards(boards)
+    return boards
+
+
+def save_boards(boards: list[Board], path: Path | None = None) -> None:
+    validate_boards(boards)
+    Path(path or user_boards_file()).write_text(boards_to_text(boards), encoding="utf-8")
+
+
+def load_boards(path: Path | None = None) -> list[Board]:
+    """Load boards from `path`, else the user's copy, else the built-in file."""
+    if path is None:
+        candidate = user_boards_file()
+        if candidate.exists():
+            path = candidate
+    if path is not None:
+        text = Path(path).read_text(encoding="utf-8")
+    else:
+        text = resources.files("firmware_manager").joinpath("resources/boards.yaml").read_text(encoding="utf-8")
+    return boards_from_text(text)
+
+
+def validate_boards(boards: list[Board]) -> None:
+    seen_ids: set[str] = set()
+    seen_can: dict[tuple[int, bool], str] = {}
+    for b in boards:
+        if b.id in seen_ids:
+            raise ValueError(f"Duplicate board id '{b.id}' in boards.yaml")
+        seen_ids.add(b.id)
+        for cid in (b.can.tx_id, b.can.rx_id):
+            key = (cid, b.can.extended)
+            if key in seen_can and seen_can[key] != b.id:
+                raise ValueError(
+                    f"CAN id 0x{cid:X} is used by both '{seen_can[key]}' and '{b.id}'. "
+                    "Every board needs its own tx/rx pair."
+                )
+            seen_can[key] = b.id
+
+
+# --------------------------------------------------------------------------- settings
+
+# Device names LibOpenBLT understands on Windows. On Linux any SocketCAN interface
+# name (can0, slcan0, ...) works. The user can also type a name not in this list.
+KNOWN_CAN_DEVICES = [
+    ("peak_pcanusb", "PEAK PCAN-USB"),
+    ("kvaser_canlib", "Kvaser (CANlib)"),
+    ("vector_xldriver", "Vector (XL Driver)"),
+    ("ixxat_vcidriver", "IXXAT (VCI)"),
+    ("lawicel_canusb", "Lawicel CANUSB"),
+    ("can0", "SocketCAN can0 (Linux)"),
+]
+
+TRANSPORTS = [
+    ("can", "CAN (car umbilical)"),
+    ("usb", "USB (direct to board)"),
+    ("rs232", "Serial / UART"),
+    ("net", "TCP/IP (Wi-Fi, for future OTA)"),
+]
+
+BACKENDS = [
+    ("libopenblt", "LibOpenBLT (built in)"),
+    ("bootcommander", "BootCommander.exe"),
+    ("simulated", "Simulated (no hardware)"),
+]
+
+
+@dataclass
+class Settings:
+    backend: str = "libopenblt"
+    transport: str = "can"
+    can_device: str = "peak_pcanusb"
+    can_channel: int = 0
+    can_bitrate: int = 1000000  # CAN-S on the car runs at 1 Mbit/s
+    serial_port: str = "COM1"
+    serial_baud: int = 57600
+    net_address: str = ""
+    net_port: int = 1000
+    github_token: str = ""
+    openblt_dir: str = ""  # folder holding libopenblt.dll / BootCommander.exe; blank = bundled
+    include_prereleases: bool = True
+    state_repo: str = ""      # shared state repo, owner/name; blank = this PC only
+    state_branch: str = "main"
+    timeout_t4_ms: int = 10000
+
+    @staticmethod
+    def path() -> Path:
+        return user_data_dir() / "settings.json"
+
+    @classmethod
+    def load(cls) -> "Settings":
+        p = cls.path()
+        if not p.exists():
+            return cls()
+        try:
+            raw = json.loads(p.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return cls()
+        known = {k: v for k, v in raw.items() if k in cls.__dataclass_fields__}
+        return cls(**known)
+
+    def save(self) -> None:
+        self.path().write_text(json.dumps(asdict(self), indent=2), encoding="utf-8")
