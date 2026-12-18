@@ -1,0 +1,46 @@
+# Boards on the car. One tile per entry on the home page.
+#
+# Copy this file to your user config folder (Settings > "Open config folder") to edit it
+# without rebuilding the app. The user copy wins over this built-in one.
+#
+# Fields
+#   id            short unique key, used in the flash history database
+#   name          shown on the tile
+#   description   one line under the name
+#   repo          GitHub "owner/name" that publishes this board's releases
+#   asset         glob for the release asset to flash (.srec preferred; a .zip holding
+#                 one .srec also works)
+#   mcu           informational only
+#   color         tile accent colour
+#   can.tx_id     CMD id, PC -> board (OpenBLT BOOT_COM_CAN_RX_MSG_ID)
+#   can.rx_id     RESP id, board -> PC (OpenBLT BOOT_COM_CAN_TX_MSG_ID)
+#   can.extended  true for 29-bit ids
+#   connect_mode  XCP CONNECT mode byte (0 unless the bootloader expects otherwise)
+#   links         ways this board can be flashed: can, usb, rs232, net
+#
+# Each board MUST have its own CMD/RESP pair, otherwise two bootloaders on the same bus
+# would both answer. CAN-S has a pool of 13 slots that boards claim: slot n uses
+# CMD = 0x7E5 + 2n, RESP = CMD + 1 (0x7E5..0x7FE). 0x7E4 is reserved as a shared trigger.
+
+boards:
+  - id: vcu
+    name: VCU
+    description: Vehicle control unit
+    repo: sufst/vcu
+    asset: "*.srec"
+    mcu: STM32F746ZG
+    color: "#2f80ed"
+    can: {tx_id: 0x7E5, rx_id: 0x7E6, extended: false}   # node 0
+    connect_mode: 0
+    links: [can, usb]
+
+  - id: dash
+    name: Dashboard
+    description: Driver display (LVGL)
+    repo: sufst/dash-firmware-STAG13
+    asset: "*.srec"
+    mcu: STM32F746ZGT
+    color: "#27ae60"
+    can: {tx_id: 0x7E7, rx_id: 0x7E8, extended: false}   # node 1
+    connect_mode: 0
+    links: [can, usb]   # USB via OTG HS in FS mode, not yet confirmed

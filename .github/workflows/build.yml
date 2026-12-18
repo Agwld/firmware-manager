@@ -1,0 +1,60 @@
+name: Test and build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write  # publish releases on tags
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: System libraries for Qt and LibOpenBLT
+        run: sudo apt-get update && sudo apt-get install -y libegl1 libxkbcommon0 libusb-1.0-0-dev
+      - name: Build LibOpenBLT for the end-to-end flash test
+        run: |
+          git clone --depth 1 --filter=blob:none --sparse https://github.com/feaser/openblt.git /tmp/openblt
+          git -C /tmp/openblt sparse-checkout set Host/Source/LibOpenBLT
+          # LibOpenBLT's CMake writes its output three levels above the build dir (Host/).
+          cmake -S /tmp/openblt/Host/Source/LibOpenBLT -B /tmp/openblt/Host/Source/LibOpenBLT/build -DBUILD_SHARED=ON
+          cmake --build /tmp/openblt/Host/Source/LibOpenBLT/build -j
+          mkdir -p /tmp/bltlib && cp /tmp/openblt/Host/libopenblt.so /tmp/bltlib/
+      - run: pip install -e ".[dev]"
+      - run: python -m pytest -q
+        env:
+          QT_QPA_PLATFORM: offscreen
+          SUFST_FM_OPENBLT_DIR: /tmp/bltlib
+
+  windows:
+    needs: test
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install -e ".[dev]"
+      - run: python tools/fetch_openblt.py
+      - run: python -m PyInstaller --noconfirm firmware-manager.spec
+      - name: Zip
+        shell: pwsh
+        run: Compress-Archive -Path dist/SUFST-FirmwareManager/* -DestinationPath SUFST-FirmwareManager-windows.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SUFST-FirmwareManager-windows
+          path: SUFST-FirmwareManager-windows.zip
+      - name: Publish release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: SUFST-FirmwareManager-windows.zip
+          generate_release_notes: true
