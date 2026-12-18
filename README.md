@@ -49,7 +49,10 @@ Three interchangeable backends (Settings → Flashing):
 All boards share CAN-S, so each board's bootloader must use its **own XCP CAN id pair**. Bootloader
 traffic lives in 0x7E4–0x7FE (lowest priority on the bus) as a **pool of 13 slots** that boards
 claim: slot *n* uses CMD = 0x7E5 + 2n (PC → board, OpenBLT `BOOT_COM_CAN_RX_MSG_ID`) and
-RESP = CMD + 1 (board → PC, `BOOT_COM_CAN_TX_MSG_ID`). 0x7E4 is kept as a shared trigger.
+RESP = CMD + 1 (board → PC, `BOOT_COM_CAN_TX_MSG_ID`), 11-bit at 1 Mbit/s. `boards.yaml` stores just
+`can_slot`; the app works out the ids. 0x7E4 is kept for app-level discovery and "enter bootloader"
+requests (not used by the app yet). The app never sends XCP CONNECT to probe, because that reboots a
+running board into its bootloader.
 When you add or edit a board, the app shows which slots are free and which board holds each one,
 and refuses duplicates. "Custom ids" is there for anything off-scheme. The ids must match the
 board's bootloader build.

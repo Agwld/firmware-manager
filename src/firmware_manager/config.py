@@ -35,7 +35,7 @@ def user_data_dir() -> Path:
 # Bootloader ids on CAN-S: node n -> CMD 0x7E5 + 2n, RESP CMD + 1 (up to 0x7FE).
 CAN_ID_BASE = 0x7E5
 CAN_ID_LAST = 0x7FE
-RESERVED_CAN_IDS = {0x7E4: "shared bootloader trigger"}
+RESERVED_CAN_IDS = {0x7E4: "app-level discovery / enter-bootloader trigger"}
 CAN_NODE_COUNT = (CAN_ID_LAST - CAN_ID_BASE + 1) // 2  # 13 claimable slots, 0..12
 
 
@@ -76,14 +76,24 @@ class Board:
     def supports(self, transport: str) -> bool:
         return transport in self.links
 
+    @property
+    def can_slot(self) -> int | None:
+        """CAN-S bootloader slot, or None for custom (off-scheme) ids."""
+        return None if self.can.extended else node_of(self.can.tx_id, self.can.rx_id)
+
     def to_dict(self) -> dict:
         d = {
             "id": self.id, "name": self.name, "description": self.description, "repo": self.repo,
             "asset": self.asset, "mcu": self.mcu, "color": self.color,
-            "can": {"tx_id": self.can.tx_id, "rx_id": self.can.rx_id, "extended": self.can.extended},
+        }
+        if self.can_slot is not None:
+            d["can_slot"] = self.can_slot
+        else:
+            d["can"] = {"tx_id": self.can.tx_id, "rx_id": self.can.rx_id, "extended": self.can.extended}
+        d.update({
             "connect_mode": self.connect_mode,
             "links": list(self.links),
-        }
+        })
         if self.image:
             d["image"] = self.image
         return d
@@ -97,6 +107,12 @@ class Board:
     @staticmethod
     def from_dict(d: dict) -> "Board":
         can = d.get("can") or {}
+        if d.get("can_slot") is not None:
+            slot = int(d["can_slot"])
+            if not 0 <= slot < CAN_NODE_COUNT:
+                raise ValueError(f"can_slot {slot} for '{d.get('id')}' is outside 0..{CAN_NODE_COUNT - 1}")
+            tx, rx = can_pair_for_node(slot)
+            can = {"tx_id": tx, "rx_id": rx, "extended": False}
         return Board(
             id=str(d["id"]),
             name=str(d.get("name", d["id"])),

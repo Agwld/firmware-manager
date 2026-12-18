@@ -31,6 +31,19 @@ def test_slot_pool():
     assert node_of(0x7E7, 0x7E8) == 1 and node_of(0x667, 0x7E1) is None
 
 
+def test_can_slot_in_yaml():
+    from firmware_manager.config import Board, boards_from_text
+
+    text = boards_to_text([Board(id="pb", name="Pedal box", repo="o/pb", can=CanIds(0x7E9, 0x7EA)),
+                           Board(id="x", name="X", repo="o/x", can=CanIds(0x123, 0x124))])
+    assert "can_slot: 2" in text and "tx_id: 291" in text  # 0x123
+    again = boards_from_text(text)
+    assert again[0].can_slot == 2 and (again[0].can.tx_id, again[0].can.rx_id) == (0x7E9, 0x7EA)
+    assert again[1].can_slot is None and again[1].can.tx_id == 0x123
+    with pytest.raises(ValueError, match="outside"):
+        boards_from_text("boards:\n  - {id: a, name: A, repo: o/a, can_slot: 13}\n")
+
+
 def test_next_node_suggestion():
     from firmware_manager.ui.dialogs import BoardDialog
 
