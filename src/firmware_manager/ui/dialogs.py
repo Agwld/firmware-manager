@@ -280,6 +280,7 @@ class BoardDialog(QDialog):
         cf.addRow("XCP connect mode", self.cm)
         hint = QLabel("Pick a free slot; flash the board's bootloader with the same ids.")
         hint.setObjectName("muted")
+        hint.setWordWrap(True)
         cf.addRow("", hint)
         self.link_boxes = {}
         lrow = QHBoxLayout()

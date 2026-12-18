@@ -8,8 +8,9 @@ plugging in an ST-Link.
 
 ## What it does
 
-- **Home page with one tile per board.** Each tile shows what is on the car, the latest release on
-  GitHub, and a status: *Up to date*, *Update available*, *Last flash failed*, *Local build* or *No record*.
+- **"Which board?" home screen.** One big tile per board, like picking a profile. Each tile shows
+  the version on the car and a status: *Up to date*, *Update available*, *Last flash failed*,
+  *Local build* or *No record*. "Manage boards" switches the tiles to editing.
 - **Firmware manager per board.** Lists the board's GitHub releases with notes and assets. Flash
   any release, or a local `.srec` for testing. Progress, a full log and a cancel button are shown.
   Downgrades and pre-releases ask for confirmation.

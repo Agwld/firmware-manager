@@ -28,12 +28,12 @@ LABELS = {
 }
 
 COLORS = {
-    State.UNKNOWN: "#7f8c8d",
-    State.NEVER_FLASHED: "#7f8c8d",
-    State.UP_TO_DATE: "#27ae60",
-    State.UPDATE_AVAILABLE: "#f2994a",
-    State.LOCAL_BUILD: "#9b51e0",
-    State.LAST_FLASH_FAILED: "#eb5757",
+    State.UNKNOWN: "#6d6d6e",
+    State.NEVER_FLASHED: "#6d6d6e",
+    State.UP_TO_DATE: "#46d369",
+    State.UPDATE_AVAILABLE: "#f5a623",
+    State.LOCAL_BUILD: "#a78bfa",
+    State.LAST_FLASH_FAILED: "#e50914",
 }
 
 

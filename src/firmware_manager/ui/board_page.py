@@ -1,26 +1,36 @@
-"""Firmware manager for one board: releases, flashing, history."""
+"""Board page: a detail screen with one big flash button and a clean list of versions."""
 
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from pathlib import Path
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
-    QAbstractItemView, QFileDialog, QHBoxLayout, QHeaderView, QLabel, QMessageBox,
-    QPlainTextEdit, QProgressBar, QPushButton, QSplitter, QTableWidget, QTableWidgetItem,
-    QTabWidget, QTextBrowser, QVBoxLayout, QWidget, QFrame,
+    QAbstractItemView, QFileDialog, QHBoxLayout, QHeaderView, QLabel, QMessageBox, QPlainTextEdit,
+    QProgressBar, QPushButton, QStackedWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
 from ..config import BACKENDS, TRANSPORTS
 from ..github import Release, version_key
+from ..status import latest_release
+from .home import Art, ago
 from .state import AppState
-from .theme import MUTED, style_pill
+from .theme import MUTED, SOFT, TEXT, style_pill
 from .workers import FlashRun
 
 
 def _label_of(pairs, key):
     return dict(pairs).get(key, key)
+
+
+def _first_line(text: str) -> str:
+    for line in (text or "").splitlines():
+        line = line.strip().lstrip("#*-• ").strip()
+        if line:
+            return line if len(line) < 90 else line[:87] + "…"
+    return ""
 
 
 class BoardPage(QWidget):
@@ -35,122 +45,184 @@ class BoardPage(QWidget):
         self.run: FlashRun | None = None
 
         outer = QVBoxLayout(self)
-        outer.setContentsMargins(24, 16, 24, 16)
+        outer.setContentsMargins(56, 18, 56, 20)
+        outer.setSpacing(0)
 
-        # header -------------------------------------------------------------
-        head = QHBoxLayout()
-        back = QPushButton("← All boards")
+        # top row -------------------------------------------------------------
+        top = QHBoxLayout()
+        back = QPushButton("‹  All boards")
+        back.setObjectName("link")
         back.clicked.connect(self._go_back)
-        head.addWidget(back)
-        head.addSpacing(12)
-        tbox = QVBoxLayout()
-        self.title = QLabel()
-        self.title.setObjectName("h1")
-        self.subtitle = QLabel()
-        self.subtitle.setObjectName("muted")
-        self.subtitle.setTextFormat(Qt.RichText)
-        self.subtitle.setOpenExternalLinks(True)
-        tbox.addWidget(self.title)
-        tbox.addWidget(self.subtitle)
-        head.addLayout(tbox)
-        head.addStretch()
-        self.refresh_btn = QPushButton("Refresh releases")
+        top.addWidget(back)
+        top.addStretch()
+        self.refresh_btn = QPushButton("Refresh")
+        self.refresh_btn.setObjectName("link")
         self.refresh_btn.clicked.connect(lambda: self.board_id and self.state.refresh_releases(self.board_id))
-        head.addWidget(self.refresh_btn)
-        edit = QPushButton("Edit board…")
+        top.addWidget(self.refresh_btn)
+        edit = QPushButton("Edit board")
+        edit.setObjectName("link")
         edit.clicked.connect(lambda: self.board_id and self.edit_board.emit(self.board_id))
-        head.addWidget(edit)
-        outer.addLayout(head)
+        top.addWidget(edit)
+        outer.addLayout(top)
+        outer.addSpacing(22)
 
-        # current firmware panel --------------------------------------------
-        cur = QFrame()
-        cur.setObjectName("panel")
-        cl = QHBoxLayout(cur)
-        cl.setContentsMargins(16, 12, 16, 12)
+        # hero ------------------------------------------------------------------
+        hero = QHBoxLayout()
+        hero.setSpacing(34)
+        self.art_holder = QVBoxLayout()
+        hero.addLayout(self.art_holder)
+        info = QVBoxLayout()
+        info.setSpacing(8)
+        self.title = QLabel()
+        self.title.setObjectName("hero")
+        info.addWidget(self.title)
         self.pill = QLabel()
-        cl.addWidget(self.pill, 0, Qt.AlignVCenter)
-        cl.addSpacing(10)
         self.current_lbl = QLabel()
         self.current_lbl.setTextFormat(Qt.RichText)
-        cl.addWidget(self.current_lbl, 1)
-        self.link_lbl = QLabel()
-        self.link_lbl.setObjectName("muted")
-        self.link_lbl.setTextFormat(Qt.RichText)
-        cl.addWidget(self.link_lbl)
-        change = QPushButton("Connection…")
-        change.clicked.connect(self.open_settings)
-        cl.addWidget(change)
-        outer.addWidget(cur)
+        meta = QHBoxLayout()
+        meta.setSpacing(18)
+        meta.addWidget(self.pill)
+        meta.addWidget(self.current_lbl)
+        meta.addStretch()
+        info.addLayout(meta)
+        self.subtitle = QLabel()
+        self.subtitle.setObjectName("soft")
+        self.subtitle.setTextFormat(Qt.RichText)
+        self.subtitle.setOpenExternalLinks(True)
+        self.subtitle.setWordWrap(True)
+        info.addWidget(self.subtitle)
+        info.addSpacing(14)
 
-        # tabs -----------------------------------------------------------------
-        self.tabs = QTabWidget()
-        outer.addWidget(self.tabs, 1)
-
-        rel = QWidget()
-        rl = QVBoxLayout(rel)
-        split = QSplitter(Qt.Horizontal)
-        self.table = QTableWidget(0, 4)
-        self.table.setHorizontalHeaderLabels(["Version", "Published", "File", ""])
-        self.table.horizontalHeader().setSectionResizeMode(0, QHeaderView.Stretch)
-        for c in (1, 2, 3):
-            self.table.horizontalHeader().setSectionResizeMode(c, QHeaderView.ResizeToContents)
-        self.table.verticalHeader().hide()
-        self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
-        self.table.setSelectionMode(QAbstractItemView.SingleSelection)
-        self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
-        self.table.itemSelectionChanged.connect(self._selection_changed)
-        self.table.doubleClicked.connect(lambda _i: self._flash_selected())
-        split.addWidget(self.table)
-        self.notes = QTextBrowser()
-        self.notes.setOpenExternalLinks(True)
-        split.addWidget(self.notes)
-        split.setSizes([520, 380])
-        rl.addWidget(split, 1)
-        self.empty_lbl = QLabel()
-        self.empty_lbl.setObjectName("muted")
-        self.empty_lbl.setWordWrap(True)
-        rl.addWidget(self.empty_lbl)
-        self.tabs.addTab(rel, "Releases")
-
-        self.hist = QTableWidget(0, 7)
-        self.hist.setHorizontalHeaderLabels(["When", "Version", "Result", "Via", "By", "SHA-256", "Message"])
-        self.hist.horizontalHeader().setSectionResizeMode(6, QHeaderView.Stretch)
-        self.hist.verticalHeader().hide()
-        self.hist.setEditTriggers(QAbstractItemView.NoEditTriggers)
-        self.tabs.addTab(self.hist, "Flash history")
-
-        # flash bar ------------------------------------------------------------
-        bar = QHBoxLayout()
-        self.flash_btn = QPushButton("Flash selected release")
-        self.flash_btn.setObjectName("primary")
+        buttons = QHBoxLayout()
+        buttons.setSpacing(12)
+        self.flash_btn = QPushButton()
+        self.flash_btn.setObjectName("play")
+        self.flash_btn.setCursor(Qt.PointingHandCursor)
         self.flash_btn.clicked.connect(self._flash_selected)
-        bar.addWidget(self.flash_btn)
-        self.local_btn = QPushButton("Flash local file…")
+        buttons.addWidget(self.flash_btn)
+        self.local_btn = QPushButton("Flash a file")
+        self.local_btn.setObjectName("secondary")
+        self.local_btn.setCursor(Qt.PointingHandCursor)
         self.local_btn.clicked.connect(self._flash_local)
-        bar.addWidget(self.local_btn)
+        buttons.addWidget(self.local_btn)
         self.cancel_btn = QPushButton("Cancel")
-        self.cancel_btn.setObjectName("danger")
+        self.cancel_btn.setObjectName("secondary")
         self.cancel_btn.clicked.connect(self._cancel)
         self.cancel_btn.hide()
-        bar.addWidget(self.cancel_btn)
-        self.progress = QProgressBar()
-        self.progress.setFormat("%p%")
-        bar.addWidget(self.progress, 1)
+        buttons.addWidget(self.cancel_btn)
+        buttons.addStretch()
+        info.addLayout(buttons)
+        info.addSpacing(10)
+
+        self.link_btn = QPushButton()
+        self.link_btn.setObjectName("link")
+        self.link_btn.setStyleSheet(f"color:{MUTED}; padding-left:0; text-align:left;")
+        self.link_btn.setCursor(Qt.PointingHandCursor)
+        self.link_btn.setToolTip("Change how the PC connects to the car")
+        self.link_btn.clicked.connect(self.open_settings)
+        info.addWidget(self.link_btn, 0, Qt.AlignLeft)
+
+        # progress (only while flashing)
+        self.flash_box = QWidget()
+        fb = QVBoxLayout(self.flash_box)
+        fb.setContentsMargins(0, 10, 0, 0)
+        fb.setSpacing(6)
+        prow = QHBoxLayout()
         self.phase_lbl = QLabel("Idle")
-        self.phase_lbl.setMinimumWidth(110)
-        bar.addWidget(self.phase_lbl)
-        outer.addLayout(bar)
+        self.phase_lbl.setObjectName("soft")
+        prow.addWidget(self.phase_lbl)
+        prow.addStretch()
+        self.log_btn = QPushButton("Show log")
+        self.log_btn.setObjectName("link")
+        self.log_btn.clicked.connect(self._toggle_log)
+        prow.addWidget(self.log_btn)
+        fb.addLayout(prow)
+        self.progress = QProgressBar()
+        self.progress.setTextVisible(False)
+        self.progress.setFixedHeight(4)
+        fb.addWidget(self.progress)
+        self.flash_box.hide()
+        info.addWidget(self.flash_box)
+        hero.addLayout(info, 1)
+        outer.addLayout(hero)
 
         self.log = QPlainTextEdit()
         self.log.setReadOnly(True)
         self.log.setMaximumBlockCount(5000)
         self.log.setFixedHeight(150)
-        self.log.setStyleSheet("font-family: Consolas, 'Courier New', monospace; font-size: 9pt;")
+        self.log.setStyleSheet("font-family: Consolas, 'Cascadia Mono', monospace; font-size: 9pt; "
+                               f"color:{SOFT}; border:none; background:#0b0b0b;")
+        self.log.hide()
+        outer.addSpacing(10)
         outer.addWidget(self.log)
+        outer.addSpacing(26)
+
+        # versions / history --------------------------------------------------
+        tabs = QHBoxLayout()
+        self.tab_versions = QPushButton("Versions")
+        self.tab_history = QPushButton("History")
+        for i, b in enumerate((self.tab_versions, self.tab_history)):
+            b.setCursor(Qt.PointingHandCursor)
+            b.clicked.connect(lambda _c=False, i=i: self._show_tab(i))
+            tabs.addWidget(b)
+        tabs.addStretch()
+        outer.addLayout(tabs)
+        outer.addSpacing(8)
+
+        self.pages = QStackedWidget()
+        rel = QWidget()
+        rl = QVBoxLayout(rel)
+        rl.setContentsMargins(0, 0, 0, 0)
+        self.table = QTableWidget(0, 4)
+        self.table.setHorizontalHeaderLabels(["", "", "", ""])
+        self.table.horizontalHeader().hide()
+        hh = self.table.horizontalHeader()
+        hh.setSectionResizeMode(0, QHeaderView.ResizeToContents)
+        hh.setSectionResizeMode(1, QHeaderView.ResizeToContents)
+        hh.setSectionResizeMode(2, QHeaderView.Stretch)
+        hh.setSectionResizeMode(3, QHeaderView.ResizeToContents)
+        self.table.verticalHeader().hide()
+        self.table.setShowGrid(False)
+        self.table.setFocusPolicy(Qt.NoFocus)
+        self.table.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.table.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.table.itemSelectionChanged.connect(self._selection_changed)
+        self.table.doubleClicked.connect(lambda _i: self._flash_selected())
+        rl.addWidget(self.table)
+        self.empty_lbl = QLabel()
+        self.empty_lbl.setObjectName("muted")
+        self.empty_lbl.setWordWrap(True)
+        rl.addWidget(self.empty_lbl)
+        self.pages.addWidget(rel)
+
+        self.hist = QTableWidget(0, 6)
+        self.hist.setHorizontalHeaderLabels(["When", "Version", "Result", "Via", "By", "Message"])
+        self.hist.horizontalHeader().setSectionResizeMode(5, QHeaderView.Stretch)
+        self.hist.verticalHeader().hide()
+        self.hist.setShowGrid(False)
+        self.hist.setFocusPolicy(Qt.NoFocus)
+        self.hist.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.hist.setSelectionMode(QAbstractItemView.NoSelection)
+        self.pages.addWidget(self.hist)
+        outer.addWidget(self.pages, 1)
+        self._show_tab(0)
 
         state.releases_changed.connect(self._maybe_reload)
         state.history_changed.connect(self._maybe_reload)
         state.boards_changed.connect(lambda: self.board_id and self.show_board(self.board_id))
+
+    # ------------------------------------------------------------------ layout
+    def _show_tab(self, i: int) -> None:
+        self.pages.setCurrentIndex(i)
+        for j, b in enumerate((self.tab_versions, self.tab_history)):
+            b.setObjectName("tabOn" if i == j else "tabOff")
+            b.style().unpolish(b)
+            b.style().polish(b)
+
+    def _toggle_log(self) -> None:
+        self.log.setVisible(not self.log.isVisible())
+        self.log_btn.setText("Hide log" if self.log.isVisible() else "Show log")
 
     # ------------------------------------------------------------------ data
     @property
@@ -160,18 +232,28 @@ class BoardPage(QWidget):
     def show_board(self, board_id: str) -> None:
         if self.run is None:
             self.log.clear()
+            self.log.hide()
+            self.log_btn.setText("Show log")
             self.progress.setValue(0)
             self.phase_lbl.setText("Idle")
+            self.flash_box.hide()
         self.board_id = board_id
         b = self.board
         if b is None:
             self.back.emit()
             return
+        while self.art_holder.count():
+            w = self.art_holder.takeAt(0).widget()
+            if w:
+                w.deleteLater()
+        self.art_holder.addWidget(Art(b, 190), 0, Qt.AlignTop)
+        self.art_holder.addStretch()
         self.title.setText(b.name)
-        self.subtitle.setText(
-            f"{b.description} · <a style='color:{MUTED}' href='https://github.com/{b.repo}'>{b.repo}</a>"
-            + (f" · {b.mcu}" if b.mcu else "")
-        )
+        bits = [b.description] if b.description else []
+        bits.append(f"<a style='color:{SOFT}; text-decoration:none' href='https://github.com/{b.repo}'>{b.repo}</a>")
+        if b.mcu:
+            bits.append(b.mcu)
+        self.subtitle.setText("  ·  ".join(bits))
         if b.id not in self.state.releases and b.id not in self.state.loading:
             self.state.refresh_releases(b.id)
         self.reload()
@@ -187,29 +269,29 @@ class BoardPage(QWidget):
         s = self.state.settings
         st = self.state.status(b.id)
         cur = self.state.history.current(b.id)
-        if cur:
-            text = (f"<span style='font-size:13pt'>On car: <b>{cur.tag}</b></span>"
-                    f"<br><span style='color:{MUTED}'>flashed {cur.finished_at.astimezone():%d %b %Y %H:%M}"
-                    f" by {cur.user or '?'} via {cur.transport.upper()}</span>")
-        else:
-            text = ("<span style='font-size:13pt'>On car: <b>unknown</b></span>"
-                    f"<br><span style='color:{MUTED}'>not flashed with this tool on this PC yet</span>")
-        wanted, ok = self.state.suite_match(b.id)
-        if wanted:
-            text += f"<br>Active suite wants <b>{wanted}</b> {'✓' if ok else '✗'}"
         style_pill(self.pill, st.label, st.color)
+        if cur:
+            text = (f"<span style='color:{TEXT}; font-weight:700'>{cur.tag}</span>"
+                    f"<span style='color:{MUTED}'>&nbsp;&nbsp;on the car · flashed {ago(cur.finished_at)}"
+                    f" by {cur.user or '?'}</span>")
+        else:
+            text = f"<span style='color:{MUTED}'>No flash recorded yet</span>"
+        wanted, ok = self.state.suite_match(b.id)
+        if wanted and not ok:
+            text += f"<span style='color:{MUTED}'> · suite wants {wanted}</span>"
         self.current_lbl.setText(text)
 
         if s.transport == "can":
-            link = (f"{_label_of(TRANSPORTS, 'can')} · {s.can_device} ch{s.can_channel} · "
-                    f"{s.can_bitrate // 1000} kbit/s · tx 0x{b.can.tx_id:X} / rx 0x{b.can.rx_id:X}")
+            slot = f" · slot {b.can_slot}" if b.can_slot is not None else ""
+            link = f"CAN · {s.can_device} · {s.can_bitrate // 1000} kbit/s{slot}"
         elif s.transport == "usb":
-            link = _label_of(TRANSPORTS, "usb")
+            link = "USB"
         elif s.transport == "net":
             link = f"TCP/IP {s.net_address}:{s.net_port}"
         else:
             link = f"Serial {s.serial_port} @ {s.serial_baud}"
-        self.link_lbl.setText(f"{link}<br>Backend: {_label_of(BACKENDS, s.backend)}")
+        backend = "" if s.backend == "libopenblt" else f" · {_label_of(BACKENDS, s.backend)}"
+        self.link_btn.setText(f"⚙  {link}{backend}")
 
         self._fill_releases()
         self._fill_history()
@@ -220,10 +302,10 @@ class BoardPage(QWidget):
         releases = self.state.releases.get(b.id) or []
         cur = self.state.history.current(b.id)
         wanted, _ = self.state.suite_match(b.id)
-        from ..status import latest_release
-
         latest = latest_release(releases)
-        selected_tag = self._selected_release().tag if self._selected_release() else None
+        sel = self._selected_release()
+        selected_tag = sel.tag if sel else None
+        self.table.blockSignals(True)
         self.table.setRowCount(0)
         for r in releases:
             row = self.table.rowCount()
@@ -231,45 +313,54 @@ class BoardPage(QWidget):
             asset = r.pick_asset(b.asset)
             tags = []
             if cur and cur.tag == r.tag:
-                tags.append("● on car")
+                tags.append("ON CAR")
             if latest and latest.tag == r.tag:
-                tags.append("latest")
+                tags.append("LATEST")
             if r.prerelease:
-                tags.append("pre-release")
+                tags.append("PRE-RELEASE")
             if wanted == r.tag:
-                tags.append("suite")
-            name = r.tag if r.name in ("", r.tag) else f"{r.tag}  —  {r.name}"
+                tags.append("SUITE")
+            if not asset:
+                tags.append("NO FILE")
+            title = r.tag if r.name in ("", r.tag) else f"{r.tag}   {r.name}"
             items = [
-                QTableWidgetItem(name),
+                QTableWidgetItem(title),
                 QTableWidgetItem(r.published_at.astimezone().strftime("%d %b %Y") if r.published_at else ""),
-                QTableWidgetItem(asset.name if asset else "no flashable file"),
-                QTableWidgetItem("  ".join(tags)),
+                QTableWidgetItem(_first_line(r.body)),
+                QTableWidgetItem("   ".join(tags)),
             ]
             items[0].setData(Qt.UserRole, r.tag)
+            f = items[0].font()
+            f.setBold(True)
+            items[0].setFont(f)
+            for it in items[1:]:
+                it.setForeground(QColor(MUTED))
+            items[3].setForeground(QColor(SOFT))
+            tip = (r.body or "No release notes.") + "\n\nFiles: " + (", ".join(a.name for a in r.assets) or "none")
+            for it in items:
+                it.setToolTip(tip)
             if not asset:
                 for it in items:
-                    it.setForeground(QColor("#64748b"))
-                    it.setToolTip("This release has no .srec/.zip asset, so it can't be flashed.")
+                    it.setForeground(QColor("#555555"))
             for c, it in enumerate(items):
                 self.table.setItem(row, c, it)
-            if r.tag == selected_tag:
-                self.table.selectRow(row)
+        self.table.blockSignals(False)
 
         if b.id in self.state.loading:
-            self.empty_lbl.setText("Checking GitHub for releases…")
+            self.empty_lbl.setText("Checking GitHub…")
         elif b.id in self.state.release_errors:
-            self.empty_lbl.setText("Could not load releases: " + self.state.release_errors[b.id])
+            self.empty_lbl.setText("Couldn't load versions: " + self.state.release_errors[b.id])
         elif not releases:
-            self.empty_lbl.setText(
-                f"{b.repo} has no releases yet. Push a version tag so CI publishes one, "
-                "or use “Flash local file…”."
-            )
+            self.empty_lbl.setText(f"{b.repo} hasn't published any releases yet. "
+                                   "You can still flash a file.")
         else:
             self.empty_lbl.setText("")
         self.empty_lbl.setVisible(bool(self.empty_lbl.text()))
-        if self.table.currentRow() < 0 and releases:
-            default = latest.tag if latest else releases[0].tag
-            self.table.selectRow(next(i for i, r in enumerate(releases) if r.tag == default))
+
+        if releases:
+            want = selected_tag or (latest.tag if latest else releases[0].tag)
+            idx = next((i for i, r in enumerate(releases) if r.tag == want), 0)
+            self.table.selectRow(idx)
         self._selection_changed()
 
     def _fill_history(self) -> None:
@@ -277,19 +368,21 @@ class BoardPage(QWidget):
         self.hist.setRowCount(len(recs))
         for i, r in enumerate(recs):
             vals = [
-                r.finished_at.astimezone().strftime("%d %b %Y %H:%M"), r.tag,
-                "OK" if r.success else "FAILED", f"{r.transport}/{r.backend}",
-                f"{r.user}@{r.host}", r.sha256[:12], r.message,
+                r.finished_at.astimezone().strftime("%d %b %Y  %H:%M"), r.tag,
+                "Flashed" if r.success else "Failed", r.transport.upper(),
+                f"{r.user} on {r.host}", r.message,
             ]
             for c, v in enumerate(vals):
                 it = QTableWidgetItem(v)
                 if c == 2:
-                    it.setForeground(Qt.green if r.success else Qt.red)
-                if c == 5:
-                    it.setToolTip(r.sha256)
+                    it.setForeground(QColor("#46d369" if r.success else "#e50914"))
+                elif c != 1:
+                    it.setForeground(QColor(MUTED))
+                if c == 1:
+                    it.setToolTip(f"SHA-256 {r.sha256}")
                 self.hist.setItem(i, c, it)
         self.hist.resizeColumnsToContents()
-        self.tabs.setTabText(1, f"Flash history ({len(recs)})")
+        self.tab_history.setText(f"History  {len(recs)}" if recs else "History")
 
     def _selected_release(self) -> Release | None:
         row = self.table.currentRow()
@@ -302,30 +395,26 @@ class BoardPage(QWidget):
         return next((r for r in self.state.releases.get(self.board_id) or [] if r.tag == tag), None)
 
     def _selection_changed(self) -> None:
-        r = self._selected_release()
-        if r:
-            assets = "".join(f"<li>{a.name} ({a.size // 1024} KiB)</li>" for a in r.assets)
-            self.notes.setMarkdown(
-                f"### {r.name or r.tag}\n\n{r.body or '_No release notes._'}\n\n"
-                f"[Open on GitHub]({r.html_url})"
-            )
-            self.notes.append(f"<p style='color:{MUTED}'>Assets:</p><ul>{assets or '<li>none</li>'}</ul>")
-        else:
-            self.notes.clear()
         self._update_buttons()
 
     def _update_buttons(self) -> None:
         busy = self.run is not None
         r = self._selected_release()
         b = self.board
+        cur = self.state.history.current(b.id) if b else None
         self.flash_btn.setEnabled(not busy and bool(r and b and r.pick_asset(b.asset)))
-        if r:
-            self.flash_btn.setText(f"Flash {r.tag}")
+        if busy:
+            self.flash_btn.setText("Flashing…")
+        elif r and cur and cur.tag == r.tag:
+            self.flash_btn.setText(f"▶   Reflash {r.tag}")
+        elif r:
+            self.flash_btn.setText(f"▶   Flash {r.tag}")
         else:
-            self.flash_btn.setText("Flash selected release")
+            self.flash_btn.setText("▶   Flash")
         self.local_btn.setEnabled(not busy)
         self.refresh_btn.setEnabled(not busy)
         self.cancel_btn.setVisible(busy)
+        self.local_btn.setVisible(not busy)
 
     # ------------------------------------------------------------------ flash
     def _confirm(self, what: str, release: Release | None) -> bool:
@@ -336,9 +425,9 @@ class BoardPage(QWidget):
         if cur:
             lines.append(f"Currently on car: {cur.tag}")
             if release and not cur.tag.startswith("local:") and version_key(release.tag) < version_key(cur.tag):
-                lines.append("<span style='color:#f2994a'><b>This is a downgrade.</b></span>")
+                lines.append("<span style='color:#f5a623'><b>This is a downgrade.</b></span>")
         if release and release.prerelease:
-            lines.append("<span style='color:#f2994a'>This is a pre-release.</span>")
+            lines.append("<span style='color:#f5a623'>This is a pre-release.</span>")
         lines.append(f"Via {_label_of(BACKENDS, s.backend)} over {_label_of(TRANSPORTS, s.transport)}.")
         if s.backend != "simulated":
             lines.append("Make sure the car is safe (tractive system off) and LV power stays on.")
@@ -387,6 +476,8 @@ class BoardPage(QWidget):
         self.run = run
         self.log.clear()
         self.progress.setValue(0)
+        self.phase_lbl.setText("Starting…")
+        self.flash_box.show()
         run.signals.log.connect(self.log.appendPlainText)
         run.signals.progress.connect(self._on_progress)
         run.signals.finished.connect(self._on_finished)
@@ -395,7 +486,7 @@ class BoardPage(QWidget):
         self.state.pool.start(run)
 
     def _on_progress(self, phase: str, pct: int) -> None:
-        self.phase_lbl.setText(phase)
+        self.phase_lbl.setText(f"{phase}  {pct}%")
         self.progress.setValue(pct)
 
     def _on_finished(self, ok: bool, msg: str) -> None:
@@ -404,6 +495,8 @@ class BoardPage(QWidget):
         self.phase_lbl.setText("Done" if ok else "Failed")
         if not ok:
             self.progress.setValue(0)
+            self.log.show()
+            self.log_btn.setText("Hide log")
         self._update_buttons()
         self.state.history_changed.emit(board_id)
         self.state.message.emit(msg)

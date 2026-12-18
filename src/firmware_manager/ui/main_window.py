@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QAction
 from PySide6.QtWidgets import (
-    QFileDialog, QLabel, QMainWindow, QMessageBox, QSizePolicy, QStackedWidget, QToolBar, QWidget,
+    QFileDialog, QHBoxLayout, QLabel, QMainWindow, QMessageBox, QPushButton, QStackedWidget,
+    QVBoxLayout, QWidget,
 )
 
 from .. import __version__
@@ -14,6 +14,7 @@ from .board_page import BoardPage
 from .dialogs import BoardDialog, SettingsDialog, SuitesDialog
 from .home import HomePage
 from .state import AppState
+from .theme import ACCENT, MUTED
 
 
 class MainWindow(QMainWindow):
@@ -23,35 +24,38 @@ class MainWindow(QMainWindow):
         self.setWindowTitle(f"{APP_NAME} {__version__}")
         self.resize(1240, 820)
 
-        tb = QToolBar()
-        tb.setMovable(False)
-        self.addToolBar(tb)
-        home = QAction("Home", self)
-        home.triggered.connect(self.go_home)
-        tb.addAction(home)
-        refresh = QAction("Check for updates", self)
-        refresh.triggered.connect(lambda: self.state.refresh_releases())
-        tb.addAction(refresh)
-        export = QAction("Export history…", self)
-        export.triggered.connect(self._export)
-        tb.addAction(export)
-        settings = QAction("Settings", self)
-        settings.triggered.connect(self.open_settings)
-        tb.addAction(settings)
-        self.link_lbl = QLabel()
-        self.link_lbl.setObjectName("muted")
-        tb.addSeparator()
-        tb.addWidget(self.link_lbl)
-        spacer = QWidget()
-        spacer.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
-        spacer.setStyleSheet("background: transparent;")
-        tb.addWidget(spacer)
+        # slim header: wordmark left, a few quiet links right
+        header = QWidget()
+        header.setFixedHeight(58)
+        hl = QHBoxLayout(header)
+        hl.setContentsMargins(56, 0, 40, 0)
+        brand = QPushButton("SUFST")
+        brand.setObjectName("link")
+        brand.setCursor(Qt.PointingHandCursor)
+        brand.setStyleSheet(f"color:{ACCENT}; font-size:17pt; font-weight:900; letter-spacing:2px; padding:0;")
+        brand.clicked.connect(self.go_home)
+        hl.addWidget(brand)
+        sub = QLabel("FIRMWARE")
+        sub.setStyleSheet(f"color:{MUTED}; font-size:9pt; font-weight:700; letter-spacing:3px; padding-top:6px;")
+        hl.addWidget(sub)
+        hl.addStretch()
         self.sync_lbl = QLabel()
         self.sync_lbl.setObjectName("muted")
-        tb.addWidget(self.sync_lbl)
-        sync = QAction("Sync now", self)
-        sync.triggered.connect(lambda: self.state.sync())
-        tb.addAction(sync)
+        hl.addWidget(self.sync_lbl)
+        hl.addSpacing(10)
+        for text, tip, fn in (
+            ("Sync", "Pull the team's changes now", lambda: self.state.sync()),
+            ("Check for updates", "Look for new releases on GitHub", lambda: self.state.refresh_releases()),
+            ("Export", "Export the flash history as CSV", self._export),
+            ("Settings", "Connection, GitHub and sharing", self.open_settings),
+        ):
+            b = QPushButton(text)
+            b.setObjectName("link")
+            b.setToolTip(tip)
+            b.setCursor(Qt.PointingHandCursor)
+            b.clicked.connect(fn)
+            hl.addWidget(b)
+        self.link_lbl = QLabel()  # kept for status text; shown in the status bar
         state.sync_status.connect(self.sync_lbl.setText)
 
         self.stack = QStackedWidget()
@@ -59,10 +63,17 @@ class MainWindow(QMainWindow):
         self.page = BoardPage(state)
         self.stack.addWidget(self.home)
         self.stack.addWidget(self.page)
-        self.setCentralWidget(self.stack)
+        central = QWidget()
+        cl = QVBoxLayout(central)
+        cl.setContentsMargins(0, 0, 0, 0)
+        cl.setSpacing(0)
+        cl.addWidget(header)
+        cl.addWidget(self.stack, 1)
+        self.setCentralWidget(central)
 
         self.home.open_board.connect(self.open_board)
         self.home.add_board.connect(self.add_board)
+        self.home.edit_board.connect(self.edit_board)
         self.home.manage_suites.connect(lambda: SuitesDialog(self.state, self).exec())
         self.page.back.connect(self.go_home)
         self.page.edit_board.connect(self.edit_board)
@@ -70,7 +81,7 @@ class MainWindow(QMainWindow):
         state.message.connect(lambda m: self.statusBar().showMessage(m, 8000))
 
         self._update_link_label()
-        self.statusBar().showMessage("Checking GitHub for new firmware…", 4000)
+        self.statusBar().setSizeGripEnabled(False)
         state.refresh_releases()
         state.sync()
 
