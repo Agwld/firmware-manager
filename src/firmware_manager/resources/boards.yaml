@@ -19,8 +19,8 @@
 #   links         ways this board can be flashed: can, usb, rs232, net
 #
 # Each board MUST have its own CMD/RESP pair, otherwise two bootloaders on the same bus
-# would both answer. CAN-S scheme: node n uses CMD = 0x7E5 + 2n, RESP = CMD + 1
-# (0x7E4 is reserved as a shared trigger, 0x7E1 belongs to the CAN-S repeater).
+# would both answer. CAN-S has a pool of 13 slots that boards claim: slot n uses
+# CMD = 0x7E5 + 2n, RESP = CMD + 1 (0x7E5..0x7FE). 0x7E4 is reserved as a shared trigger.
 
 boards:
   - id: vcu
@@ -43,4 +43,4 @@ boards:
     color: "#27ae60"
     can: {tx_id: 0x7E7, rx_id: 0x7E8, extended: false}   # node 1
     connect_mode: 0
-    links: [can]
+    links: [can, usb]   # USB via OTG HS in FS mode, not yet confirmed

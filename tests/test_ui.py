@@ -60,3 +60,13 @@ def test_suite_mismatch_shown_on_tile(window):
     window.state.suites.upsert(Suite(id="", name="Silverstone", versions={"vcu": "v1.0.0"}))
     window.state.suites_edited()
     assert "Suite wants v1.0.0" in window.home.tiles["vcu"].suite.text()
+
+
+def test_board_dialog_slot_picker(window):
+    from firmware_manager.ui.dialogs import BoardDialog
+
+    dlg = BoardDialog(None, list(window.state.boards), window)
+    assert dlg.slot.currentData() == 2  # first free slot
+    assert "used by VCU" in dlg.slot.itemText(0)
+    dlg.slot.setCurrentIndex(dlg.slot.findData(5))
+    assert (dlg.tx.value(), dlg.rx.value()) == (0x7EF, 0x7F0)

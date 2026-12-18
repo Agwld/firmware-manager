@@ -15,8 +15,8 @@ from PySide6.QtWidgets import (
 )
 
 from ..config import (
-    BACKENDS, CAN_ID_LAST, KNOWN_CAN_DEVICES, TRANSPORTS, Board, CanIds, Settings, can_pair_for_node,
-    images_dir, user_data_dir, validate_boards,
+    BACKENDS, CAN_ID_LAST, CAN_NODE_COUNT, KNOWN_CAN_DEVICES, TRANSPORTS, Board, CanIds, Settings, can_pair_for_node,
+    images_dir, node_of, user_data_dir, validate_boards,
 )
 from ..suites import IGNORE, Suite
 
@@ -254,6 +254,17 @@ class BoardDialog(QDialog):
 
         can = QGroupBox("OpenBLT bootloader (must match the board's bootloader build)")
         cf = QFormLayout(can)
+        self.slot = QComboBox()
+        taken = {node_of(o.can.tx_id, o.can.rx_id): o.name for o in others}
+        for n in range(CAN_NODE_COUNT):
+            tx, rx = can_pair_for_node(n)
+            owner = taken.get(n)
+            self.slot.addItem(f"Slot {n}: 0x{tx:X} / 0x{rx:X}" + (f"  (used by {owner})" if owner else "  (free)"), n)
+        self.slot.addItem("Custom ids", -1)
+        cur = node_of(b.can.tx_id, b.can.rx_id)
+        self.slot.setCurrentIndex(self.slot.findData(cur if cur is not None else -1))
+        self.slot.currentIndexChanged.connect(self._slot_changed)
+        cf.addRow("CAN-S slot", self.slot)
         self.tx = HexSpin()
         self.tx.setValue(b.can.tx_id)
         cf.addRow("PC → board CAN id", self.tx)
@@ -267,7 +278,7 @@ class BoardDialog(QDialog):
         self.cm.setRange(0, 255)
         self.cm.setValue(b.connect_mode)
         cf.addRow("XCP connect mode", self.cm)
-        hint = QLabel("CAN-S scheme: node n uses CMD 0x7E5 + 2n, RESP CMD + 1.")
+        hint = QLabel("Pick a free slot; flash the board's bootloader with the same ids.")
         hint.setObjectName("muted")
         cf.addRow("", hint)
         self.link_boxes = {}
@@ -294,6 +305,7 @@ class BoardDialog(QDialog):
         lay.addWidget(bb)
         self._refresh_color()
         self._set_image(self.image)
+        self._slot_changed()
         self.result_board: Board | None = None
 
     @staticmethod
@@ -305,6 +317,17 @@ class BoardDialog(QDialog):
             n += 1
         tx, rx = can_pair_for_node(n)
         return Board(id="", name="", repo="", can=CanIds(tx, rx, False), connect_mode=0)
+
+    def _slot_changed(self) -> None:
+        n = self.slot.currentData()
+        custom = n is None or n < 0
+        for w in (self.tx, self.rx, self.ext):
+            w.setEnabled(custom)
+        if not custom:
+            tx, rx = can_pair_for_node(n)
+            self.tx.setValue(tx)
+            self.rx.setValue(rx)
+            self.ext.setChecked(False)
 
     def _refresh_color(self) -> None:
         self.color_btn.setStyleSheet(f"background:{self.color};")

@@ -47,18 +47,20 @@ Three interchangeable backends (Settings → Flashing):
 ### One bus, many boards
 
 All boards share CAN-S, so each board's bootloader must use its **own XCP CAN id pair**. Bootloader
-traffic lives in 0x7E4–0x7FF (lowest priority on the bus): node *n* uses CMD = 0x7E5 + 2n (PC → board,
-OpenBLT `BOOT_COM_CAN_RX_MSG_ID`) and RESP = CMD + 1 (board → PC, `BOOT_COM_CAN_TX_MSG_ID`).
-0x7E4 is kept as a shared trigger and 0x7E1 belongs to the CAN-S repeater, so the app refuses both,
-as well as two boards with the same ids. The ids are set per board in the app (Edit board), which
-suggests the next free pair, and must match the board's bootloader build.
+traffic lives in 0x7E4–0x7FE (lowest priority on the bus) as a **pool of 13 slots** that boards
+claim: slot *n* uses CMD = 0x7E5 + 2n (PC → board, OpenBLT `BOOT_COM_CAN_RX_MSG_ID`) and
+RESP = CMD + 1 (board → PC, `BOOT_COM_CAN_TX_MSG_ID`). 0x7E4 is kept as a shared trigger.
+When you add or edit a board, the app shows which slots are free and which board holds each one,
+and refuses duplicates. "Custom ids" is there for anything off-scheme. The ids must match the
+board's bootloader build.
 
-| Node | Board | CMD | RESP | Links |
-|---|---|---|---|---|
-| 0 | VCU | 0x7E5 | 0x7E6 | CAN, USB |
-| 1 | Dashboard | 0x7E7 | 0x7E8 | CAN only |
+| Slot | CMD | RESP | Default claim |
+|---|---|---|---|
+| 0 | 0x7E5 | 0x7E6 | VCU (CAN, USB) |
+| 1 | 0x7E7 | 0x7E8 | Dashboard (CAN, USB not yet confirmed) |
+| 2–12 | 0x7E9…0x7FD | 0x7EA…0x7FE | free |
 
-Each board also lists the links it can be flashed over; the app stops you picking USB for a CAN-only board.
+Each board also lists the links it can be flashed over, and the app stops you picking one it doesn't support.
 
 If the board's application doesn't jump to the bootloader on request, the app keeps retrying the
 connect for 30 s so you can power-cycle the board.

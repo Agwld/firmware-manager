@@ -15,12 +15,20 @@ def test_builtin_boards_load():
     assert (vcu.can.tx_id, vcu.can.rx_id) == (0x7E5, 0x7E6)
     dash = next(b for b in boards if b.id == "dash")
     assert (dash.can.tx_id, dash.can.rx_id) == (0x7E7, 0x7E8)
-    assert dash.links == ["can"]
+    assert dash.links == ["can", "usb"]
 
 
 def test_reserved_ids_rejected():
-    with pytest.raises(ValueError, match="repeater"):
-        validate_boards([Board(id="r", name="R", repo="x/r", can=CanIds(0x7E1, 0x7E2))])
+    with pytest.raises(ValueError, match="trigger"):
+        validate_boards([Board(id="r", name="R", repo="x/r", can=CanIds(0x7E4, 0x7E3))])
+
+
+def test_slot_pool():
+    from firmware_manager.config import CAN_NODE_COUNT, can_pair_for_node, node_of
+
+    assert CAN_NODE_COUNT == 13
+    assert can_pair_for_node(12) == (0x7FD, 0x7FE)
+    assert node_of(0x7E7, 0x7E8) == 1 and node_of(0x667, 0x7E1) is None
 
 
 def test_next_node_suggestion():

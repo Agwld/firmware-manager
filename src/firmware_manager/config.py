@@ -35,7 +35,16 @@ def user_data_dir() -> Path:
 # Bootloader ids on CAN-S: node n -> CMD 0x7E5 + 2n, RESP CMD + 1 (up to 0x7FE).
 CAN_ID_BASE = 0x7E5
 CAN_ID_LAST = 0x7FE
-RESERVED_CAN_IDS = {0x7E1: "CAN-S repeater heartbeat", 0x7E4: "shared bootloader trigger"}
+RESERVED_CAN_IDS = {0x7E4: "shared bootloader trigger"}
+CAN_NODE_COUNT = (CAN_ID_LAST - CAN_ID_BASE + 1) // 2  # 13 claimable slots, 0..12
+
+
+def node_of(tx_id: int, rx_id: int) -> int | None:
+    """Slot number for an id pair on the CAN-S scheme, or None if it is off-scheme."""
+    for n in range(CAN_NODE_COUNT):
+        if can_pair_for_node(n) == (tx_id, rx_id):
+            return n
+    return None
 
 
 def can_pair_for_node(n: int) -> tuple[int, int]:
