@@ -6,21 +6,28 @@ plugging in an ST-Link.
 
 ![Home page](docs/home.png)
 
+![Home page, light mode](docs/home-light.png)
+
 ## What it does
 
-- **Home page with one tile per board.** Each tile shows what is on the car, the latest release on
-  GitHub, and a status: *Up to date*, *Update available*, *Last flash failed*, *Local build* or *No record*.
+- **Home page.** A centred row of board cards (it becomes a carousel when there are more boards
+  than fit). Each card shows the board's picture, the version on the car and a status:
+  *Current*, *Update to vX*, *Last flash failed*, *Local build* or *No record*. Underneath are the
+  latest flashes from the whole team and the active firmware package. Right-click a card to edit it.
+- **Light and dark mode**, switched from the header and remembered.
 - **Firmware manager per board.** Lists the board's GitHub releases with notes and assets. Flash
   any release, or a local `.srec` for testing. Progress, a full log and a cancel button are shown.
   Downgrades and pre-releases ask for confirmation.
 - **Flash history.** Every attempt is recorded (version, file SHA-256, who, which PC, how, result)
   and can be exported to CSV.
-- **Firmware suites.** A named set of versions the whole car should run, e.g. "Silverstone 2027".
-  The home page ticks or crosses each board against the active suite. "Snapshot car" makes a suite
-  from what is on the car now.
-- **Shared between everyone.** Boards, suites and history sync through a private GitHub repo, so
+- **Firmware packages.** A named set of versions the whole car should run, e.g. "FSG Endurance".
+  The home page shows which boards don't match the active package and flashes them in one go.
+  "Snapshot car" makes a package from what is on the car now. (Stored as `suites.json`.)
+- **Shared between everyone.** Boards, packages and history sync through a private GitHub repo, so
   every copy of the app shows the same state (see below).
-- **Add and edit boards in the app**, with a picture, colour, GitHub repo and CAN ids.
+- **Add and edit boards in the app**, with a picture, GitHub repo and CAN-S slot. The picture works
+  best as a transparent PNG render of the board (e.g. exported from the PCB tool's 3D view): it is
+  drawn borderless on the card.
 
 ![Firmware manager](docs/board.png)
 
@@ -83,7 +90,7 @@ firmware repos) in Settings.
 
 ```
 boards.yaml                          board list
-suites.json                          suites and the active suite
+suites.json                          firmware packages and the active one
 flashes/2026/12/<id>__vcu.json       one file per flash attempt, never edited
 ```
 
@@ -137,7 +144,7 @@ src/firmware_manager/
   github.py        releases and downloads
   history.py       flash history (SQLite)
   sharedstate.py   sync through the GitHub state repo
-  suites.py        firmware suites
+  suites.py        firmware packages (called suites in code)
   status.py        up to date / update available logic
   flasher/         libopenblt.py, bootcommander.py, simulated.py
   ui/              Qt windows and dialogs

@@ -239,6 +239,7 @@ class Settings:
     state_repo: str = ""      # shared state repo, owner/name; blank = this PC only
     state_branch: str = "main"
     timeout_t4_ms: int = 10000
+    theme: str = "dark"  # "dark" or "light"
 
     @staticmethod
     def path() -> Path:
