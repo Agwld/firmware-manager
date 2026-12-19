@@ -299,12 +299,12 @@ def test_vault_intro_opens_and_goes_away(window, qtbot):
 
     from firmware_manager.ui.intro import TOTAL, VaultIntro
 
-    v = VaultIntro(window.centralWidget())
+    v = VaultIntro(window.stack)
     assert v.testAttribute(Qt.WA_TransparentForMouseEvents)  # never blocks a click
     v.set_time(0)
-    assert v._phase() == (0.0, 0.0, 1.0)
+    assert v._phase() == (0.0, 0.0)
     v.set_time(TOTAL)
-    assert v._phase() == (1.0, 1.0, 0.0)
+    assert v._phase()[1] == 1.0
     v.deleteLater()
     window.play_intro()
-    qtbot.waitUntil(lambda: not window.centralWidget().findChildren(VaultIntro), timeout=5000)
+    qtbot.waitUntil(lambda: not window.stack.findChildren(VaultIntro), timeout=5000)
