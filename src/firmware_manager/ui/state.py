@@ -11,7 +11,8 @@ from ..config import (
 )
 from ..github import Release
 from ..history import History
-from ..sharedstate import BOARDS_PATH, SUITES_PATH, ConflictError, StateRepo, SyncResult
+from ..libraries import LibraryStore
+from ..sharedstate import BOARDS_PATH, LIBRARIES_PATH, SUITES_PATH, ConflictError, StateRepo, SyncResult
 from ..status import BoardStatus, compute_status
 from ..suites import SuiteStore
 from .workers import CallJob, ReleasesJob
@@ -27,14 +28,19 @@ class AppState(QObject):
     suites_changed = Signal()
     message = Signal(str)            # status bar text
     sync_status = Signal(str)        # short text for the toolbar
+    libraries_changed = Signal()     # list or "used by" info changed
     bus_changed = Signal()           # adapters or boards on the bus changed
 
     def __init__(self, settings: Settings | None = None, history: History | None = None,
-                 suites: SuiteStore | None = None, boards: list[Board] | None = None):
+                 suites: SuiteStore | None = None, boards: list[Board] | None = None,
+                 libraries: LibraryStore | None = None):
         super().__init__()
         self.settings = settings or Settings.load()
         self.history = history or History()
         self.suites = suites or SuiteStore()
+        self.libraries = libraries or LibraryStore()
+        self.library_info: dict = {}
+        self.library_error: str | None = None
         self.boards: list[Board] = boards if boards is not None else load_boards()
         self.releases: dict[str, list[Release] | None] = {}
         self.release_errors: dict[str, str] = {}
@@ -69,6 +75,29 @@ class AppState(QObject):
         self.boards = boards
         self.boards_changed.emit()
         self._push_shared("boards", BOARDS_PATH, boards_to_text(boards), "Update board list")
+
+    def libraries_edited(self, what: str = "Update tools and libraries") -> None:
+        self.libraries.save()
+        self.libraries_changed.emit()
+        self._push_shared("libraries", LIBRARIES_PATH, self.libraries.dumps(), what)
+        self.refresh_libraries()
+
+    def refresh_libraries(self) -> None:
+        """Latest commit of each library and which boards use it (background)."""
+        from ..github import GitHubClient
+        from ..libraries import fetch_info
+
+        libs, boards, token = list(self.libraries.libraries), list(self.boards), self.settings.github_token
+
+        def done(info):
+            self.library_info, self.library_error = info, None
+            self.libraries_changed.emit()
+
+        def failed(exc):
+            self.library_error = str(exc)
+            self.libraries_changed.emit()
+
+        self._run(lambda: fetch_info(GitHubClient(token), libs, boards), done, failed)
 
     def suites_edited(self, what: str = "Update suites") -> None:
         self.suites.save()
@@ -127,6 +156,13 @@ class AppState(QObject):
                 self.suites_changed.emit()
             except (ValueError, TypeError) as exc:
                 self.message.emit(f"Shared suites.json is invalid, kept local copy: {exc}")
+        if res.libraries_text is not None:
+            try:
+                self.libraries.loads(res.libraries_text)
+                self.libraries.save()
+                self.libraries_changed.emit()
+            except (ValueError, TypeError) as exc:
+                self.message.emit(f"Shared libraries.json is invalid, kept local copy: {exc}")
         if res.imported or res.uploaded:
             for b in self.boards:
                 self.history_changed.emit(b.id)
@@ -141,6 +177,8 @@ class AppState(QObject):
         # First PC to use an empty state repo seeds it with its local copy.
         if BOARDS_PATH in res.missing:
             self._push_shared("boards", BOARDS_PATH, boards_to_text(self.boards), "Add board list")
+        if LIBRARIES_PATH in res.missing:
+            self._push_shared("libraries", LIBRARIES_PATH, self.libraries.dumps(), "Add tools and libraries")
         if SUITES_PATH in res.missing:
             self._push_shared("suites", SUITES_PATH, self.suites.dumps(), "Add suites")
         self._emit_sync_status()

@@ -12,6 +12,7 @@ from .board_page import BoardPage
 from .chrome import Background, Footer, Header, ResizeGrips
 from .dialogs import BoardDialog, HistoryDialog, SettingsDialog, SuitesDialog
 from .home import HomePage
+from .libraries import LibrariesPage
 from .sheet import notify
 from .state import AppState
 
@@ -26,7 +27,8 @@ class MainWindow(QMainWindow):
         self.setMinimumSize(980, 680)
         theme.apply(QApplication.instance(), state.settings.theme)
 
-        self.header = Header([("packages", terms.SETS), ("history", "History"), ("settings", "Settings")],
+        self.header = Header([("packages", terms.SETS), ("libraries", "Tools and libraries"), ("history", "History"),
+                              ("settings", "Settings")],
                              state.settings.theme)
         self.header.home.connect(self.go_home)
         self.header.nav.connect(self._nav)
@@ -37,6 +39,9 @@ class MainWindow(QMainWindow):
         self.page = BoardPage(state)
         self.stack.addWidget(self.home)
         self.stack.addWidget(self.page)
+        self.libraries = LibrariesPage(state)
+        self.libraries.back.connect(self.go_home)
+        self.stack.addWidget(self.libraries)
         self.footer = Footer()
 
         central = Background()
@@ -132,7 +137,8 @@ class MainWindow(QMainWindow):
         self.centralWidget().update()
 
     def _nav(self, key: str) -> None:
-        {"packages": self.open_packages, "history": self.open_history, "settings": self.open_settings}[key]()
+        {"packages": self.open_packages, "libraries": self.open_libraries, "history": self.open_history,
+         "settings": self.open_settings}[key]()
 
     # ------------------------------------------------------------------ pages
     def go_home(self) -> None:
@@ -144,6 +150,13 @@ class MainWindow(QMainWindow):
     def open_board(self, board_id: str) -> None:
         self.page.show_board(board_id)
         self.stack.setCurrentWidget(self.page)
+
+    def open_libraries(self) -> None:
+        if self.page.busy():
+            return
+        if not self.state.library_info:
+            self.state.refresh_libraries()
+        self.stack.setCurrentWidget(self.libraries)
 
     def open_packages(self) -> None:
         SuitesDialog(self.state, self).exec()

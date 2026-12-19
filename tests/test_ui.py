@@ -18,9 +18,13 @@ def window(qtbot, tmp_path, monkeypatch):
     from firmware_manager.ui.main_window import MainWindow
     from firmware_manager.ui.state import AppState
 
+    from firmware_manager.libraries import LibraryStore
+
     monkeypatch.setattr(state_mod.AppState, "refresh_releases", lambda self, board_id=None: None)
+    monkeypatch.setattr(state_mod.AppState, "refresh_libraries", lambda self: None)
     st = AppState(settings=Settings(backend="simulated", state_repo=""), history=History(tmp_path / "h.db"),
-                  suites=SuiteStore(tmp_path / "s.json"), boards=load_boards())
+                  suites=SuiteStore(tmp_path / "s.json"), boards=load_boards(),
+                  libraries=LibraryStore(tmp_path / "libs.json"))
     st.releases["vcu"] = parse_releases([{
         "tag_name": "v1.0.0", "name": "First", "published_at": "2026-01-01T00:00:00Z", "body": "notes",
         "assets": [{"name": "VCU.srec", "size": 10, "url": "u", "browser_download_url": ""}],
@@ -271,3 +275,20 @@ def test_dev_environment_opens_existing_workspace(window, tmp_path, monkeypatch)
     assert opened == [ws]
     sheet = DevEnvSheet(window.state.board("dash"), window.state.settings, window)
     assert sheet.folder.text().endswith("dash-firmware-STAG13") or sheet.folder.text()
+
+
+def test_tools_and_libraries_page(window):
+    from firmware_manager.libraries import LibraryInfo, Usage
+    from firmware_manager.ui.libraries import LibraryRow
+
+    st = window.state
+    st.library_info = {"rtcan": LibraryInfo("abcdef1234", "Fix", "2026-12-01T00:00:00Z",
+                                            [Usage("vcu", "lib/rtcan", "1111111", 3)])}
+    window._nav("libraries")
+    assert window.stack.currentWidget() is window.libraries
+    st.libraries_changed.emit()
+    from PySide6.QtCore import QCoreApplication, QEvent
+    QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+    rows = window.libraries.host.findChildren(LibraryRow)
+    assert len(rows) == 2
+    assert "3 commits behind" in LibraryRow._used_text(st, st.library_info["rtcan"])
