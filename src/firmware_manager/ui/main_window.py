@@ -79,8 +79,8 @@ class MainWindow(QMainWindow):
         else:
             self.footer.set_link(dict(TRANSPORTS).get(s.transport, s.transport), "", None)
         if s.transport == "can":
-            self.footer.bus.setText(f"CAN-S · {s.can_bitrate / 1e6:g} Mbit/s" if s.can_bitrate >= 1e6
-                                    else f"CAN-S · {s.can_bitrate // 1000} kbit/s")
+            self.footer.bus.setText(f"CAN · {s.can_bitrate / 1e6:g} Mbit/s" if s.can_bitrate >= 1e6
+                                    else f"CAN · {s.can_bitrate // 1000} kbit/s")
         elif s.transport == "net":
             self.footer.bus.setText(f"TCP {s.net_address}:{s.net_port}")
         elif s.transport == "rs232":

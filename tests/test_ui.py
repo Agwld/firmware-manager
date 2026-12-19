@@ -128,10 +128,13 @@ def test_settings_only_show_fields_for_the_link(window):
     dlg.show()
     assert dlg.can_device.isVisible() and not dlg.serial_port.isVisible() and not dlg.net_address.isVisible()
     assert not dlg.can_custom.isVisible()
-    assert dlg.link.more_btn.text().startswith("More")  # serial / Wi-Fi tucked in a menu
+    assert [b.text() for b in dlg.link.buttons.values()] == ["CAN", "USB", "Serial", "OTA"]
     dlg.link.set("rs232", emit=True)
     assert dlg.serial_port.isVisible() and not dlg.can_device.isVisible()
-    assert dlg.link.more_btn.text().startswith("Serial") and dlg.link.more_btn.isChecked()
+    dlg.link.set("net", emit=True)
+    assert dlg.ota_kind.isVisible() and dlg.net_address.isVisible()
+    dlg.ota_kind.set("cellular", emit=True)
+    assert not dlg.net_address.isVisible() and dlg.cell_note.isVisible()
     dlg.link.set("usb", emit=True)
     assert dlg.usb_note.isVisible() and not dlg.serial_port.isVisible()
     dlg.link.set("can", emit=True)
@@ -139,3 +142,37 @@ def test_settings_only_show_fields_for_the_link(window):
     assert dlg.can_custom.isVisible()
     dlg.can_custom.setText("socketcan_x")
     assert dlg.apply().can_device == "socketcan_x"
+
+
+def test_github_account_row(window, monkeypatch):
+    from firmware_manager.ui.dialogs import SettingsDialog
+
+    monkeypatch.setattr(Settings, "save", lambda self: None)
+    dlg = SettingsDialog(window.state.settings, window)
+    dlg.show()
+    assert dlg.sign_in_btn.isVisible() and not dlg.sign_out_btn.isVisible()
+    dlg._signed_in("tok", "adam")
+    assert "@adam" in dlg.account_lbl.text() and dlg.sign_out_btn.isVisible()
+    assert not dlg.sign_in_btn.isVisible()
+    dlg._sign_out()
+    assert window.state.settings.github_token == "" and dlg.sign_in_btn.isVisible()
+
+
+def test_package_flash_skips_boards_that_are_not_connected(window, qtbot, monkeypatch, srec):
+    from firmware_manager.ui.batch import BatchFlashDialog
+
+    window.state.releases["dash"] = window.state.releases["vcu"]
+    s = window.state.suites.upsert(Suite(id="", name="FSG Endurance", versions={"vcu": "v1.0.0", "dash": "v1.0.0"}))
+    window.state.suites.set_active(s.id)
+    window.state.suites_edited()
+    fw = srec()
+    monkeypatch.setattr("firmware_manager.ui.workers.GitHubClient.download", lambda *a, **k: fw)
+    monkeypatch.setenv("SUFST_FM_SIM_OFFLINE", "dash")
+    dlg = BatchFlashDialog(window.state, ["vcu", "dash"], window)
+    assert dlg.windowTitle() == "Load the FSG Endurance package"
+    dlg._start()
+    qtbot.waitUntil(lambda: not dlg.busy(), timeout=30000)
+    assert dlg.results == {"vcu": "ok", "dash": "offline"}
+    assert dlg.status["dash"].text() == "Not connected"
+    assert "Dash" in dlg.summary.text() and "not powered or not connected" in dlg.summary.text()
+    assert window.state.history.current("dash") is None  # nothing recorded for a board that never answered

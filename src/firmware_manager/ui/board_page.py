@@ -19,7 +19,7 @@ from ..status import latest_release
 from . import terms, theme
 from .home import ago, paint_board_art
 from .state import AppState
-from .sheet import Section, Sheet, notify
+from .sheet import SafetyBox, Section, Sheet, notify
 from .workers import FlashRun
 
 
@@ -311,14 +311,14 @@ class BoardPage(QWidget):
         self.current_lbl.setText(text)
 
         if s.transport == "can":
-            slot = f" · slot {b.can_slot}" if b.can_slot is not None else ""
+            slot = f" · 0x{b.can.tx_id:X} / 0x{b.can.rx_id:X}"
             dev = dict(KNOWN_CAN_DEVICES).get(s.can_device, s.can_device).split(" (")[0]
             rate = f"{s.can_bitrate / 1e6:g} Mbit/s" if s.can_bitrate >= 1_000_000 else f"{s.can_bitrate // 1000} kbit/s"
-            link = f"CAN-S · {dev} · {rate}{slot}"
+            link = f"CAN · {dev} · {rate}{slot}"
         elif s.transport == "usb":
             link = "USB"
         elif s.transport == "net":
-            link = f"TCP/IP {s.net_address}:{s.net_port}"
+            link = f"OTA · Wi-Fi · {s.net_address}:{s.net_port}"
         else:
             link = f"Serial {s.serial_port} @ {s.serial_baud}"
         backend = " · simulator" if s.backend == "simulated" else ""
@@ -344,21 +344,21 @@ class BoardPage(QWidget):
             asset = r.pick_asset(b.asset)
             tags = []
             if cur and cur.tag == r.tag:
-                tags.append("ON CAR")
+                tags.append("On car")
             if latest and latest.tag == r.tag:
-                tags.append("LATEST")
+                tags.append("Latest")
             if r.prerelease:
-                tags.append("PRE-RELEASE")
+                tags.append("Pre-release")
             if wanted == r.tag:
-                tags.append(terms.SET.upper())
+                tags.append(f"In {terms.set_}")
             if not asset:
-                tags.append("NO FILE")
+                tags.append("No file")
             title = r.tag if r.name in ("", r.tag) else f"{r.tag}   {r.name}"
             items = [
                 QTableWidgetItem(title),
                 QTableWidgetItem(r.published_at.astimezone().strftime("%d %b %Y") if r.published_at else ""),
                 QTableWidgetItem(_first_line(r.body)),
-                QTableWidgetItem("   ".join(tags)),
+                QTableWidgetItem("  ·  ".join(tags)),
             ]
             items[0].setData(Qt.UserRole, r.tag)
             f = items[0].font()
@@ -400,7 +400,7 @@ class BoardPage(QWidget):
         for i, r in enumerate(recs):
             vals = [
                 r.finished_at.astimezone().strftime("%d %b %Y  %H:%M"), r.tag,
-                "Verified" if r.success else "Failed", r.transport.upper(),
+                "Verified" if r.success else "Failed", dict(TRANSPORTS).get(r.transport, r.transport),
                 f"{r.user} on {r.host}", r.message,
             ]
             for c, v in enumerate(vals):
@@ -454,16 +454,14 @@ class BoardPage(QWidget):
             return "Simulator (no hardware)"
         if s.transport == "can":
             dev = dict(KNOWN_CAN_DEVICES).get(s.can_device, s.can_device).split(" (")[0]
-            slot = f" · slot {b.can_slot}" if b.can_slot is not None else ""
-            return f"CAN-S · {dev}{slot}"
-        return {"usb": "USB", "net": f"TCP {s.net_address}:{s.net_port}"}.get(
+            return f"CAN · {dev} · 0x{b.can.tx_id:X} / 0x{b.can.rx_id:X}"
+        return {"usb": "USB", "net": f"OTA · {s.net_address}:{s.net_port}"}.get(
             s.transport, f"Serial {s.serial_port}")
 
     def _confirm(self, what: str, release: Release | None) -> bool:
         b = self.board
-        s = self.state.settings
         cur = self.state.history.current(b.id)
-        sheet = Sheet(f"Flash {what} to {b.name}?", parent=self, width=460)
+        sheet = Sheet(f"Flash {what} to {b.name}?", parent=self, width=540)
         info = Section()
         warn = ""
         if cur and release and not cur.tag.startswith("local:") and version_key(release.tag) < version_key(cur.tag):
@@ -476,11 +474,7 @@ class BoardPage(QWidget):
         info.row("new", "New", new)
         info.row("via", "Via", QLabel(self._link_text()))
         sheet.add(info)
-        if s.backend != "simulated":
-            note = QLabel("Tractive system off, LV power on, and keep the cable connected until it finishes.")
-            note.setObjectName("muted")
-            note.setWordWrap(True)
-            sheet.add(note)
+        sheet.add(SafetyBox(width=540 - 56))
         sheet.button("Cancel", sheet.reject)
         sheet.button(f"Flash {what}" if len(what) < 18 else "Flash", sheet.accept, primary=True)
         return sheet.exec() == QDialog.Accepted

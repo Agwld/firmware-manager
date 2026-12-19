@@ -17,7 +17,7 @@ import time
 from pathlib import Path
 
 from ..config import Settings
-from .base import FlashCancelled, FlashError, FlashJob, Reporter, openblt_search_dirs
+from .base import FlashCancelled, FlashError, FlashJob, NotConnected, Reporter, openblt_search_dirs
 
 BLT_RESULT_OK = 0
 BLT_RESULT_ERROR_SESSION_INFO_TABLE_NOT_SUPPORTED = 33
@@ -247,7 +247,8 @@ class LibOpenBltFlasher:
                 report.log("Connected to bootloader")
                 return
             self.lib.BltUtilTimeDelayMs(20)
-        raise FlashError(f"Bootloader did not respond within {self.connect_window_s:.0f} s")
+        raise NotConnected(f"The board didn't respond within {self.connect_window_s:g} s. "
+                           "Check it is powered and connected.")
 
     def _erase(self, segments, total, report: Reporter) -> None:
         done = 0

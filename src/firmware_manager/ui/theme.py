@@ -41,6 +41,9 @@ class Palette:
     chip_na_bg: str
     chip_na_fg: str
     chip_bad_bg: str
+    safety_bg: str     # red warning box
+    safety_line: str
+    safety_fg: str
     toggle: str
     toggle_on: str
     carbon: tuple      # (base, shadow, highlight) of the twill
@@ -55,6 +58,7 @@ DARK = Palette(
     line="#23272e", hover="#1f2329", field="#1b1f25",
     chip_ok_bg="rgba(79,156,255,0.12)", chip_ok_fg="#7fb5ff",
     chip_na_bg="#23272e", chip_na_fg="#8b94a3", chip_bad_bg="rgba(255,90,82,0.14)",
+    safety_bg="rgba(255,90,82,0.10)", safety_line="rgba(255,90,82,0.45)", safety_fg="#ff8a84",
     toggle="#1b1f25", toggle_on="#2a2f37",
     carbon=("#15171b", "#0c0d10", "#2a2e35"), carbon_alpha=0.55, shadow=90, logo="#ffffff",
 )
@@ -65,6 +69,7 @@ LIGHT = Palette(
     line="#e3e8ef", hover="#f0f4f9", field="#ffffff",
     chip_ok_bg="#e6f0fd", chip_ok_fg="#1557b0",
     chip_na_bg="#eef1f5", chip_na_fg="#6a7a90", chip_bad_bg="#ffecea",
+    safety_bg="#fff1f0", safety_line="#f5b5b0", safety_fg="#b3261e",
     toggle="#e9eef5", toggle_on="#ffffff",
     carbon=("#f6f8fb", "#eff2f6", "#ffffff"), carbon_alpha=1.0, shadow=22, logo="#111317",
 )
@@ -230,6 +235,13 @@ QPushButton#dangerLink {{ border: none; color: {BAD}; padding: 7px 4px; font-wei
 QPushButton#dangerLink:hover {{ background: transparent; text-decoration: underline; }}
 QPushButton#rowLink {{ border: none; padding: 2px 6px; color: {P.muted}; font-weight: 500; }}
 QPushButton#rowLink:hover {{ color: {ACCENT}; background: transparent; }}
+QLabel#info {{ border: 1px solid {P.muted}; border-radius: 8px; color: {P.muted}; font-size: 8pt;
+    font-weight: 700; font-family: Georgia, serif; font-style: italic; background: transparent; }}
+QLabel#info:hover {{ border-color: {ACCENT}; color: {ACCENT}; }}
+QFrame#safety {{ background: {P.safety_bg}; border: 1px solid {P.safety_line}; border-radius: 12px; }}
+QFrame#safety QLabel {{ background: transparent; }}
+QLabel#safetyTitle {{ color: {P.safety_fg}; font-weight: 700; }}
+QLabel#safetyText {{ color: {P.safety_fg}; }}
 
 QTableWidget {{ border: none; background: transparent; gridline-color: transparent; outline: 0; }}
 QTableWidget::item {{ padding: 9px 8px; border-top: 1px solid {P.line}; }}
@@ -244,7 +256,7 @@ QScrollBar:vertical {{ background: transparent; width: 10px; }}
 QScrollBar::handle:vertical {{ background: {P.line}; border-radius: 5px; min-height: 30px; }}
 QScrollBar::add-line, QScrollBar::sub-line {{ height: 0; width: 0; }}
 QDialog, QMessageBox {{ background: {P.bg}; }}
-QToolTip {{ background: {P.card}; color: {P.fg}; border: 1px solid {P.line}; padding: 4px; }}
+QToolTip {{ background: {P.card}; color: {P.fg}; border: 1px solid {P.line}; padding: 6px 8px; }}
 QMenu {{ background: {P.card}; border: 1px solid {P.line}; padding: 4px; }}
 QMenu::item {{ padding: 6px 18px; border-radius: 6px; }}
 QMenu::item:selected {{ background: {P.hover}; }}

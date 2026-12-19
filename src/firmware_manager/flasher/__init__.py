@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from ..config import Settings
-from .base import FlashCancelled, FlashError, FlashJob, Flasher, PrintReporter, Reporter
+from .base import FlashCancelled, FlashError, FlashJob, Flasher, NotConnected, PrintReporter, Reporter
 
 
 def make_flasher(settings: Settings) -> Flasher:
@@ -19,5 +19,5 @@ def make_flasher(settings: Settings) -> Flasher:
 
 
 __all__ = [
-    "FlashCancelled", "FlashError", "FlashJob", "Flasher", "PrintReporter", "Reporter", "make_flasher",
+    "FlashCancelled", "FlashError", "FlashJob", "Flasher", "NotConnected", "PrintReporter", "Reporter", "make_flasher",
 ]

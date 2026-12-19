@@ -19,15 +19,16 @@ from PySide6.QtWidgets import (
 )
 
 from ..config import (
-    CAN_ID_LAST, CAN_NODE_COUNT, KNOWN_CAN_DEVICES, Board, CanIds, Settings, can_pair_for_node, images_dir,
+    CAN_ID_LAST, TRANSPORTS, CAN_NODE_COUNT, KNOWN_CAN_DEVICES, Board, CanIds, Settings, can_pair_for_node, images_dir,
     node_of, user_data_dir, validate_boards,
 )
 from ..suites import IGNORE, Suite
 from . import terms, theme
 from .sheet import Expander, Section, Segmented, Sheet, ask, notify
+from .. import github_auth
 
-LINKS = [("can", "CAN-S"), ("usb", "USB")]
-MORE_LINKS = [("rs232", "Serial"), ("net", "Wi-Fi / TCP")]
+LINKS = [("can", "CAN"), ("usb", "USB"), ("rs232", "Serial"), ("net", "OTA")]
+OTA_KINDS = [("wifi", "Wi-Fi"), ("cellular", "Cellular")]
 BITRATES = [1_000_000, 500_000, 250_000, 125_000]
 OTHER = "__other__"
 
@@ -72,7 +73,7 @@ class SettingsDialog(Sheet):
 
         # connection ---------------------------------------------------------
         conn = self.conn = Section("Connection to the car")
-        self.link = conn.row("link", "Link", Segmented(LINKS, settings.transport, MORE_LINKS))
+        self.link = conn.row("link", "Link", Segmented(LINKS, settings.transport))
         self.link.changed.connect(self._refresh)
 
         self.can_device = QComboBox()
@@ -98,6 +99,13 @@ class SettingsDialog(Sheet):
         self.serial_baud = _combo([(b, f"{b} baud") for b in (57600, 115200, 230400, 460800)], settings.serial_baud)
         conn.row("baud", "Speed", self.serial_baud)
 
+        self.ota_kind = conn.row("ota", "Connection", Segmented(OTA_KINDS, settings.ota_kind))
+        self.ota_kind.changed.connect(self._refresh)
+        self.cell_note = QLabel("Cellular OTA isn't available yet. Use Wi-Fi for now.")
+        self.cell_note.setObjectName("muted")
+        self.cell_note.setWordWrap(True)
+        conn.row("cell", "", self.cell_note)
+
         self.net_address = QLineEdit(settings.net_address)
         self.net_address.setPlaceholderText("IP address or hostname of the board")
         conn.row("addr", "Address", self.net_address)
@@ -117,17 +125,22 @@ class SettingsDialog(Sheet):
         self.state_repo = QLineEdit(settings.state_repo)
         self.state_repo.setPlaceholderText("owner/repo, blank to keep everything on this PC")
         team.row("repo", "Shared repo", self.state_repo)
-        tok = QWidget()
-        th = QHBoxLayout(tok)
-        th.setContentsMargins(0, 0, 0, 0)
-        self.token = QLineEdit(settings.github_token)
-        self.token.setEchoMode(QLineEdit.Password)
-        self.token.setPlaceholderText("GitHub personal access token")
-        th.addWidget(self.token, 1)
-        show = _link_button("Show", lambda: (self.token.setEchoMode(
-            QLineEdit.Normal if self.token.echoMode() == QLineEdit.Password else QLineEdit.Password)))
-        th.addWidget(show)
-        team.row("token", "GitHub token", tok, "Needs read and write access to the shared repo's contents.")
+        self.account = QWidget()
+        ah = QHBoxLayout(self.account)
+        ah.setContentsMargins(0, 0, 0, 0)
+        ah.setSpacing(10)
+        self.account_lbl = QLabel()
+        ah.addWidget(self.account_lbl)
+        self.sign_in_btn = QPushButton("Sign in to GitHub")
+        self.sign_in_btn.setCursor(Qt.PointingHandCursor)
+        self.sign_in_btn.clicked.connect(self._sign_in)
+        ah.addWidget(self.sign_in_btn)
+        self.sign_out_btn = QPushButton("Sign out")
+        self.sign_out_btn.setCursor(Qt.PointingHandCursor)
+        self.sign_out_btn.clicked.connect(self._sign_out)
+        ah.addWidget(self.sign_out_btn)
+        ah.addStretch()
+        team.row("account", "GitHub", self.account)
         self.prerelease = QCheckBox("Show pre-releases")
         self.prerelease.setChecked(settings.include_prereleases)
         team.full(self.prerelease)
@@ -137,7 +150,7 @@ class SettingsDialog(Sheet):
         adv = Section()
         self.can_bitrate = _combo([(b, f"{b / 1e6:g} Mbit/s" if b >= 1e6 else f"{b // 1000} kbit/s")
                                    for b in BITRATES], settings.can_bitrate)
-        adv.row("bitrate", "CAN bitrate", self.can_bitrate, "CAN-S runs at 1 Mbit/s.")
+        adv.row("bitrate", "CAN bitrate", self.can_bitrate, "The car's CAN bus runs at 1 Mbit/s.")
         self.t4 = QSpinBox()
         self.t4.setRange(1, 60)
         self.t4.setSuffix(" s")
@@ -157,15 +170,62 @@ class SettingsDialog(Sheet):
 
         self.button("Cancel", self.reject)
         self.button("Save", self.accept, primary=True)
+        self._show_account()
         self._refresh()
+
+    # GitHub account ------------------------------------------------------
+    def _show_account(self) -> None:
+        signed_in = bool(self.s.github_token)
+        user = self.s.github_user
+        self.account_lbl.setText((f"Signed in as <b>@{user}</b>" if user else "Signed in") if signed_in else "")
+        self.account_lbl.setVisible(signed_in)
+        self.sign_in_btn.setVisible(not signed_in)
+        self.sign_out_btn.setVisible(signed_in)
+
+    def _signed_in(self, token: str, user: str) -> None:
+        self.s.github_token, self.s.github_user = token, user
+        self.s.save()
+        self._show_account()
+
+    def _sign_in(self) -> None:
+        if github_auth.available():
+            dlg = SignInSheet(self)
+            if dlg.exec() and dlg.token:
+                self._signed_in(dlg.token, dlg.user)
+            return
+        from PySide6.QtCore import QThreadPool
+        from .workers import CallJob
+
+        self.sign_in_btn.setEnabled(False)
+        self.sign_in_btn.setText("Finish signing in in your browser…")
+        job = CallJob(github_auth.sign_in_with_git)
+        self._job = job
+
+        def done(result):
+            self.sign_in_btn.setEnabled(True)
+            self.sign_in_btn.setText("Sign in to GitHub")
+            self._signed_in(*result)
+
+        def failed(exc):
+            self.sign_in_btn.setEnabled(True)
+            self.sign_in_btn.setText("Sign in to GitHub")
+            notify(self, "Couldn't sign in", str(exc), "error")
+
+        job.signals.done.connect(done)
+        job.signals.failed.connect(failed)
+        QThreadPool.globalInstance().start(job)
+
+    def _sign_out(self) -> None:
+        self._signed_in("", "")
 
     def _refresh(self) -> None:
         t = self.link.value
         sec = self.conn
         other = self.can_device.currentData() == OTHER
+        wifi = t == "net" and self.ota_kind.value == "wifi"
         for key, vis in (("adapter", t == "can"), ("custom", t == "can" and other), ("channel", t == "can"),
-                         ("port", t == "rs232"), ("baud", t == "rs232"), ("addr", t == "net"),
-                         ("netport", t == "net")):
+                         ("port", t == "rs232"), ("baud", t == "rs232"), ("ota", t == "net"),
+                         ("cell", t == "net" and not wifi), ("addr", wifi), ("netport", wifi)):
             sec.show_row(key, vis)
         self.usb_note.setVisible(t == "usb")
         self.adv.show_row("bitrate", t == "can")
@@ -187,11 +247,80 @@ class SettingsDialog(Sheet):
         s.net_address = self.net_address.text().strip()
         s.net_port = self.net_port.value()
         s.timeout_t4_ms = self.t4.value() * 1000
-        s.github_token = self.token.text().strip()
+        s.ota_kind = self.ota_kind.value
         s.include_prereleases = self.prerelease.isChecked()
         s.state_repo = _repo_from_text(self.state_repo.text()) if self.state_repo.text().strip() else ""
         s.save()
         return s
+
+
+class SignInSheet(Sheet):
+    """GitHub device-flow sign-in: show a code, open github.com, wait for approval."""
+
+    def __init__(self, parent=None):
+        super().__init__("Sign in to GitHub", parent=parent, width=420)
+        self.token = self.user = ""
+        self._cancelled = False
+        box = Section()
+        self.code = QLabel("…")
+        self.code.setAlignment(Qt.AlignCenter)
+        self.code.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.code.setStyleSheet("font-size: 22pt; font-weight: 700; letter-spacing: 2px;")
+        self.code.setMinimumHeight(56)
+        box.full(self.code)
+        self.status = QLabel("Getting a code from GitHub…")
+        self.status.setObjectName("muted")
+        self.status.setAlignment(Qt.AlignCenter)
+        self.status.setWordWrap(True)
+        self.status.setMinimumSize(420 - 56 - 40, 44)
+        box.full(self.status)
+        self.add(box)
+        self.button("Cancel", self.reject)
+        self.open_btn = self.button("Copy code and open GitHub", self._open, primary=True)
+        self.open_btn.setEnabled(False)
+        self._device = None
+        self._run(github_auth.start, self._got_code)
+
+    def _run(self, fn, ok, *args, **kw) -> None:
+        from PySide6.QtCore import QThreadPool
+        from .workers import CallJob
+
+        job = CallJob(fn, *args, **kw)
+        job.signals.done.connect(ok)
+        job.signals.failed.connect(self._failed)
+        self._job = job
+        QThreadPool.globalInstance().start(job)
+
+    def _got_code(self, device) -> None:
+        self._device = device
+        self.code.setText(device.user_code)
+        self.status.setText("Enter this code on GitHub, then approve. This window closes by itself.")
+        self.open_btn.setEnabled(True)
+        self._run(lambda: self._finish(device), self._done)
+
+    def _finish(self, device):
+        token = github_auth.wait_for_token(device, cancelled=lambda: self._cancelled)
+        return token, github_auth.whoami(token)
+
+    def _open(self) -> None:
+        from PySide6.QtGui import QGuiApplication
+
+        QGuiApplication.clipboard().setText(self._device.user_code)
+        QDesktopServices.openUrl(QUrl(self._device.verification_uri))
+        self.status.setText("Code copied. Paste it on GitHub and approve.")
+
+    def _done(self, result) -> None:
+        self.token, self.user = result
+        self.accept()
+
+    def _failed(self, exc) -> None:
+        if not self._cancelled:
+            self.status.setText(str(exc))
+            self.open_btn.setEnabled(False)
+
+    def done(self, r) -> None:
+        self._cancelled = True
+        super().done(r)
 
 
 # --------------------------------------------------------------------------- boards
@@ -221,7 +350,7 @@ class BoardDialog(Sheet):
     """Add or edit one board. `others` are the remaining boards, for clash checks."""
 
     def __init__(self, board: Board | None, others: list[Board], parent=None):
-        super().__init__("Edit board" if board else "Add a board", parent=parent, width=560)
+        super().__init__("Edit board" if board else "Add board", parent=parent, width=560)
         self.others = others
         self.original = board
         self.deleted = False
@@ -244,17 +373,23 @@ class BoardDialog(Sheet):
         self.thumb = Thumb()
         ph.addWidget(self.thumb)
         pv = QVBoxLayout()
-        pv.setSpacing(0)
+        pv.setSpacing(8)
+        pv.addStretch()
         self.img_lbl = QLabel()
         self.img_lbl.setObjectName("muted")
         pv.addWidget(self.img_lbl)
         prow = QHBoxLayout()
         prow.setContentsMargins(0, 0, 0, 0)
-        prow.addWidget(_link_button("Choose…", self._pick_image))
+        prow.setSpacing(8)
+        choose = QPushButton("Choose picture…")
+        choose.setCursor(Qt.PointingHandCursor)
+        choose.clicked.connect(self._pick_image)
+        prow.addWidget(choose)
         self.clear_img = _link_button("Remove", lambda: self._set_image(""))
         prow.addWidget(self.clear_img)
         prow.addStretch()
         pv.addLayout(prow)
+        pv.addStretch()
         ph.addLayout(pv, 1)
         main.row("pic", "Picture", pic, "A transparent PNG render of the board looks best.")
         self.add(main)
@@ -266,19 +401,19 @@ class BoardDialog(Sheet):
         for n in range(CAN_NODE_COUNT):
             tx, rx = can_pair_for_node(n)
             owner = taken.get(n)
-            self.slot.addItem(f"Slot {n}   ·   0x{tx:X} / 0x{rx:X}" + (f"   ·   {owner}" if owner else ""), n)
+            self.slot.addItem(f"0x{tx:X} / 0x{rx:X}" + (f"   ·   used by {owner}" if owner else ""), n)
             if owner:
                 model.item(self.slot.count() - 1).setEnabled(False)
-        self.slot.addItem("Custom ids", -1)
+        self.slot.addItem("Custom IDs", -1)
         cur = node_of(b.can.tx_id, b.can.rx_id)
         self.slot.setCurrentIndex(self.slot.findData(cur if cur is not None else -1))
         self.slot.currentIndexChanged.connect(self._slot_changed)
-        flash.row("slot", "CAN-S slot", self.slot, "Build the board's bootloader with the same slot.")
-        self.tx = flash.row("tx", "PC → board id", HexSpin())
+        flash.row("slot", "Bootloader CAN IDs", self.slot, "Build the board's bootloader with the same IDs.")
+        self.tx = flash.row("tx", "PC → board ID", HexSpin())
         self.tx.setValue(b.can.tx_id)
-        self.rx = flash.row("rx", "Board → PC id", HexSpin())
+        self.rx = flash.row("rx", "Board → PC ID", HexSpin())
         self.rx.setValue(b.can.rx_id)
-        self.ext = flash.row("ext", "", QCheckBox("29-bit ids"))
+        self.ext = flash.row("ext", "", QCheckBox("29-bit IDs"))
         self.ext.setChecked(b.can.extended)
         self.usb = QCheckBox("Can also be flashed over USB")
         self.usb.setChecked("usb" in b.links)
@@ -303,7 +438,7 @@ class BoardDialog(Sheet):
         eh.setContentsMargins(0, 0, 0, 0)
         self.serial = QCheckBox("Serial")
         self.serial.setChecked("rs232" in b.links)
-        self.net = QCheckBox("Wi-Fi / TCP")
+        self.net = QCheckBox("OTA")
         self.net.setChecked("net" in b.links)
         eh.addWidget(self.serial)
         eh.addSpacing(16)
@@ -322,7 +457,7 @@ class BoardDialog(Sheet):
 
     @staticmethod
     def _suggest_new(others: list[Board]) -> Board:
-        """Next free node on the CAN-S scheme (CMD 0x7E5 + 2n, RESP CMD + 1)."""
+        """Next free node on the bootloader CAN ID scheme (CMD 0x7E5 + 2n, RESP CMD + 1)."""
         used = {o.can.tx_id for o in others} | {o.can.rx_id for o in others}
         n = 0
         while any(i in used for i in can_pair_for_node(n)) and can_pair_for_node(n)[1] <= CAN_ID_LAST:
@@ -543,7 +678,7 @@ class HistoryDialog(Sheet):
         for i, r in enumerate(recs):
             vals = [r.finished_at.astimezone().strftime("%d %b %Y  %H:%M"), names.get(r.board_id, r.board_id),
                     r.tag, "Verified" if r.success else "Failed",
-                    {"can": "CAN-S"}.get(r.transport, r.transport.upper()), r.user, r.message]
+                    dict(TRANSPORTS).get(r.transport, r.transport), r.user, r.message]
             for c, v in enumerate(vals):
                 it = QTableWidgetItem(v)
                 if c == 3:

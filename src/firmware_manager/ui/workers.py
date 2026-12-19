@@ -10,7 +10,7 @@ from pathlib import Path
 from PySide6.QtCore import QObject, QRunnable, Signal
 
 from ..config import Board, Settings
-from ..flasher import FlashCancelled, FlashError, FlashJob, make_flasher
+from ..flasher import FlashCancelled, FlashError, FlashJob, NotConnected, make_flasher
 from ..github import Asset, GitHubClient, Release
 from ..history import History, sha256_file
 
@@ -52,6 +52,7 @@ class FlashRun(QRunnable):
         self.release, self.asset, self.local_file = release, asset, local_file
         self.signals = FlashSignals()
         self._cancel = threading.Event()
+        self.not_connected = False  # the board never answered (unpowered / unplugged)
 
     # Reporter protocol ------------------------------------------------------
     def log(self, text: str) -> None:
@@ -85,6 +86,9 @@ class FlashRun(QRunnable):
             self.log(f"SHA-256 {sha}")
             flasher = make_flasher(self.settings)
             flasher.flash(FlashJob(self.board, fw, self.settings), self)
+        except NotConnected as exc:
+            self.not_connected = True
+            self._finish(False, str(exc), tag, asset_name, sha, started)
         except FlashCancelled as exc:
             self._finish(False, str(exc), tag, asset_name, sha, started)
         except FlashError as exc:
@@ -96,11 +100,12 @@ class FlashRun(QRunnable):
             self._finish(True, f"{self.board.name} is now running {tag}", tag, asset_name, sha, started)
 
     def _finish(self, ok, msg, tag, asset, sha, started) -> None:
-        try:
-            self.history.record(self.board.id, tag, asset, sha, self.settings.transport,
-                                self.settings.backend, ok, msg, started)
-        except Exception as exc:
-            msg += f" (could not save history: {exc})"
+        if not self.not_connected:  # nothing was written to a board that never answered
+            try:
+                self.history.record(self.board.id, tag, asset, sha, self.settings.transport,
+                                    self.settings.backend, ok, msg, started)
+            except Exception as exc:
+                msg += f" (could not save history: {exc})"
         self.log(("OK: " if ok else "FAILED: ") + msg)
         self.signals.finished.emit(ok, msg)
 

@@ -19,6 +19,10 @@ class FlashCancelled(FlashError):
     pass
 
 
+class NotConnected(FlashError):
+    """The board's bootloader never answered: unpowered, unplugged or on another bus."""
+
+
 @dataclass
 class FlashJob:
     board: Board

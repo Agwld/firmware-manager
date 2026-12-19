@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import os
 import time
 
-from .base import FlashCancelled, FlashError, FlashJob, Reporter
+from .base import FlashCancelled, FlashError, FlashJob, NotConnected, Reporter
 
 
 def _srec_size(path) -> int:
@@ -31,6 +32,9 @@ class SimulatedFlasher:
         if size <= 0:
             raise FlashError(f"{job.firmware.name} has no S1/S2/S3 data records")
         report.log(f"[simulated] {job.board.name}: {size} bytes from {job.firmware.name}")
+        offline = {x.strip() for x in os.environ.get("SUFST_FM_SIM_OFFLINE", "").split(",") if x.strip()}
+        if job.board.id in offline:  # pretend this board is unpowered
+            raise NotConnected("The board didn't respond. Check it is powered and connected.")
         steps = 50
         for phase, factor in (("Connecting", 0.05), ("Erasing", 0.3), ("Programming", 1.0)):
             report.log(f"[simulated] {phase}...")

@@ -38,36 +38,30 @@ class Section(QFrame):
         self.grid = QGridLayout()
         self.grid.setHorizontalSpacing(18)
         self.grid.setVerticalSpacing(10)
-        self.grid.setColumnMinimumWidth(0, 120)
+        self.grid.setColumnMinimumWidth(0, 175)
         self.grid.setColumnStretch(1, 1)
         self.outer.addLayout(self.grid)
-        self.rows: dict[str, tuple[QLabel, QWidget]] = {}
+        self.rows: dict[str, tuple[QWidget, QWidget]] = {}
 
     def row(self, key: str, label: str, field: QWidget, hint: str = "") -> QWidget:
+        """Add a label/field row. A hint shows as an ⓘ next to the label, with the text on hover."""
         r = self.grid.rowCount()
         if isinstance(field, QLabel):
             field.setMinimumHeight(24)
-        lbl = QLabel(label)
-        lbl.setMinimumHeight(24)
-        lbl.setObjectName("muted")
-        lbl.setAlignment(Qt.AlignLeft | Qt.AlignVCenter)
-        holder = field
+        lbl = QWidget()
+        lh = QHBoxLayout(lbl)
+        lh.setContentsMargins(0, 0, 0, 0)
+        lh.setSpacing(5)
+        text = QLabel(label)
+        text.setObjectName("muted")
+        text.setMinimumHeight(24)
+        lh.addWidget(text)
         if hint:
-            holder = QWidget()
-            v = QVBoxLayout(holder)
-            v.setContentsMargins(0, 0, 0, 0)
-            v.setSpacing(3)
-            v.addWidget(field)
-            h = QLabel(hint)
-            h.setObjectName("muted")
-            h.setWordWrap(True)
-            h.setStyleSheet("font-size:9pt;")
-            v.addWidget(h)
-            lbl.setAlignment(Qt.AlignLeft | Qt.AlignTop)
-            lbl.setContentsMargins(0, 6, 0, 0)
-        self.grid.addWidget(lbl, r, 0)
-        self.grid.addWidget(holder, r, 1)
-        self.rows[key] = (lbl, holder)
+            lh.addWidget(info_icon(hint))
+        lh.addStretch()
+        self.grid.addWidget(lbl, r, 0, Qt.AlignLeft | Qt.AlignVCenter)
+        self.grid.addWidget(field, r, 1)
+        self.rows[key] = (lbl, field)
         return field
 
     def full(self, widget: QWidget) -> QWidget:
@@ -107,15 +101,13 @@ class Expander(QWidget):
 
 
 class Segmented(QWidget):
-    """A row of mutually exclusive pill buttons. `more` options sit behind a "More" menu pill,
-    which takes the chosen option's name while it is selected."""
+    """A row of mutually exclusive pill buttons."""
 
     changed = Signal(str)
 
-    def __init__(self, options: list[tuple[str, str]], current: str, more: list[tuple[str, str]] = ()):
+    def __init__(self, options: list[tuple[str, str]], current: str):
         super().__init__()
         self.value = current
-        self.more = list(more)
         lay = QHBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(6)
@@ -128,21 +120,6 @@ class Segmented(QWidget):
             b.clicked.connect(lambda _c=False, k=key: self.set(k, emit=True))
             lay.addWidget(b)
             self.buttons[key] = b
-        self.more_btn = None
-        if self.more:
-            from PySide6.QtWidgets import QMenu
-
-            self.more_btn = QPushButton()
-            self.more_btn.setCheckable(True)
-            self.more_btn.setCursor(Qt.PointingHandCursor)
-            self.more_btn.setObjectName("seg")
-            menu = QMenu(self.more_btn)
-            for key, label in self.more:
-                menu.addAction(label, lambda k=key: self.set(k, emit=True))
-            self.more_btn.clicked.connect(lambda: (self.more_btn.setChecked(self.value in dict(self.more)),
-                                                   menu.exec(self.more_btn.mapToGlobal(
-                                                       self.more_btn.rect().bottomLeft()))))
-            lay.addWidget(self.more_btn)
         lay.addStretch()
         self.set(current)
 
@@ -150,12 +127,49 @@ class Segmented(QWidget):
         self.value = key
         for k, b in self.buttons.items():
             b.setChecked(k == key)
-        if self.more_btn is not None:
-            extra = dict(self.more).get(key)
-            self.more_btn.setChecked(extra is not None)
-            self.more_btn.setText(f"{extra}  ⌄" if extra else "More  ⌄")
         if emit:
             self.changed.emit(key)
+
+
+def info_icon(text: str) -> QLabel:
+    """A small ⓘ that explains something on hover."""
+    i = QLabel("i")
+    i.setObjectName("info")
+    i.setAlignment(Qt.AlignCenter)
+    i.setFixedSize(16, 16)
+    i.setToolTip(text)
+    i.setCursor(Qt.WhatsThisCursor)
+    return i
+
+
+SAFETY = (
+    "Ensure the car is powered on",
+    "Do not program while the tractive system is active",
+    "Do not unplug the umbilical during programming",
+)
+
+
+class SafetyBox(QFrame):
+    """Red box with the rules for programming the car."""
+
+    def __init__(self, lines=SAFETY, width: int = 460):
+        super().__init__()
+        self.setObjectName("safety")
+        v = QVBoxLayout(self)
+        v.setContentsMargins(16, 12, 16, 12)
+        v.setSpacing(6)
+        head = QLabel("Before you program")
+        head.setObjectName("safetyTitle")
+        head.setMinimumHeight(22)
+        v.addWidget(head)
+        for line in lines:
+            row = QLabel(f"•  {line}")
+            row.setObjectName("safetyText")
+            row.setWordWrap(True)
+            row.setMinimumWidth(width - 32)
+            row.setMinimumHeight(22)  # wrapped labels need a width to size their height
+            row.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Minimum)
+            v.addWidget(row)
 
 
 class Sheet(QDialog):

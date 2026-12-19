@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (
     QScrollArea, QSizePolicy, QVBoxLayout, QWidget,
 )
 
-from ..config import Board
+from ..config import TRANSPORTS, Board
 from . import terms, theme
 from .state import AppState
 
@@ -464,7 +464,7 @@ class RecentPanel(QFrame):
                 (names.get(r.board_id, r.board_id), P.fg, 500),
                 (r.tag.replace("local:", "file "), P.muted, 400),
                 (r.user or "?", P.muted, 400),
-                ({"can": "CAN-S"}.get(r.transport, r.transport.upper()), P.muted, 400),
+                (dict(TRANSPORTS).get(r.transport, r.transport), P.muted, 400),
                 (when(r.finished_at), P.muted, 400),
                 (result, color, 500),
             ]
@@ -549,7 +549,7 @@ class TargetPanel(QFrame):
         for b in off[:3]:
             cur = self.state.history.current(b.id)
             row = QLabel(f"<span style='color:{P.fg}; font-weight:500'>{b.name}</span>")
-            have = cur.tag if cur else "no record"
+            have = cur.tag if cur else "No record"
             right = QLabel(f"{have} → {suite.wanted(b.id)}")
             right.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
             w = QWidget()

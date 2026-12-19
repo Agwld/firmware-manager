@@ -1,4 +1,4 @@
-"""Bring several boards in line with the active firmware package, one after another."""
+"""Load the active firmware package onto every connected board, one after another."""
 
 from __future__ import annotations
 
@@ -6,7 +6,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QLabel, QPlainTextEdit, QProgressBar
 
 from . import terms, theme
-from .sheet import Section, Sheet
+from .sheet import SafetyBox, Section, Sheet
 from .state import AppState
 from .workers import FlashRun
 
@@ -14,9 +14,10 @@ from .workers import FlashRun
 class BatchFlashDialog(Sheet):
     def __init__(self, state: AppState, board_ids: list[str], parent=None):
         self.suite = state.suites.active
-        super().__init__(f"Bring the car to {self.suite.name if self.suite else '?'}",
-                         "Boards are flashed one at a time over the current link. Keep LV power on and "
-                         "the tractive system off.", parent=parent, width=560)
+        name = self.suite.name if self.suite else "?"
+        super().__init__(f"Load the {name} {terms.set_}",
+                         f"Flashes each board in the {terms.set_} that needs it, one at a time. Boards that "
+                         "don't answer are skipped and listed at the end.", parent=parent, width=580)
         self.state = state
         self.run: FlashRun | None = None
         self.queue: list[tuple] = []   # (board, release, asset)
@@ -36,7 +37,7 @@ class BatchFlashDialog(Sheet):
             rel = next((r for r in state.releases.get(bid) or [] if r.tag == want), None)
             asset = rel.pick_asset(b.asset) if rel else None
             name = QLabel(f"<b>{b.name}</b>")
-            change = QLabel(f"{cur.tag if cur else 'no record'}  →  {want}")
+            change = QLabel(f"{cur.tag if cur else 'No record'}  →  {want}")
             change.setObjectName("muted")
             st = QLabel()
             st.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
@@ -55,11 +56,20 @@ class BatchFlashDialog(Sheet):
                 st.setText("Waiting")
                 st.setObjectName("muted")
                 self.queue.append((b, rel, asset))
+            for w in (name, change, st):
+                w.setMinimumHeight(26)
             for c, w in enumerate((name, change, bar, st)):
                 grid.addWidget(w, i, c)
             self.status[bid], self.bars[bid] = st, bar
         grid.setColumnStretch(1, 1)
         self.add(box)
+        self.summary = QLabel()
+        self.summary.setWordWrap(True)
+        self.summary.setMinimumWidth(580 - 56)
+        self.summary.setContentsMargins(4, 0, 4, 0)
+        self.summary.hide()
+        self.add(self.summary)
+        self.add(SafetyBox(width=580 - 56))
 
         self.log = QPlainTextEdit()
         self.log.setReadOnly(True)
@@ -89,8 +99,7 @@ class BatchFlashDialog(Sheet):
         if not self.queue:
             self.run = None
             self.close_btn.setText("Close")
-            failed = [k for k, v in self.results.items() if v != "ok"]
-            self.go_btn.setText("Done" if not failed else f"{len(failed)} failed")
+            self._summarise()
             self.state.sync()
             return
         b, rel, asset = self.queue.pop(0)
@@ -108,16 +117,36 @@ class BatchFlashDialog(Sheet):
 
     def _done(self, board_id: str, ok: bool, msg: str) -> None:
         st = self.status[board_id]
-        st.setText("Verified" if ok else "Failed")
-        st.setStyleSheet(f"color:{theme.GOOD if ok else theme.BAD}")
+        offline = not ok and self.run is not None and self.run.not_connected
+        st.setText("Verified" if ok else "Not connected" if offline else "Failed")
+        st.setStyleSheet(f"color:{theme.GOOD if ok else theme.P.muted if offline else theme.BAD}")
         st.setToolTip(msg)
-        if not ok:
+        if not ok and not offline:
             self.log.show()
-        self.results[board_id] = "ok" if ok else msg
+        self.results[board_id] = "ok" if ok else "offline" if offline else msg
         self.state.history_changed.emit(board_id)
         if self.run and self.run._cancel.is_set():
             self.queue.clear()
         self._next()
+
+    def _summarise(self) -> None:
+        names = {b.id: b.name for b in self.state.boards}
+        offline = [names.get(k, k) for k, v in self.results.items() if v == "offline"]
+        failed = [names.get(k, k) for k, v in self.results.items() if v not in ("ok", "offline")]
+        done = sum(v == "ok" for v in self.results.values())
+        parts = []
+        if offline:
+            parts.append(f"{_join(offline)} {'was' if len(offline) == 1 else 'were'} not powered or not "
+                         f"connected, so {'it was' if len(offline) == 1 else 'they were'} skipped. Power "
+                         f"{'it' if len(offline) == 1 else 'them'} up and run this again to finish the {terms.set_}.")
+        if failed:
+            parts.append(f"{_join(failed)} failed. The log has the details.")
+        if parts:
+            self.summary.setText("  ".join(parts))
+            self.summary.setStyleSheet(f"color:{theme.BAD if failed else theme.P.fg}")
+            self.summary.show()
+        self.go_btn.setText("Done" if not (offline or failed) else f"{done} of {len(self.results)} done")
+        self.adjustSize()
 
     def _close(self) -> None:
         if self.run:
@@ -135,3 +164,7 @@ class BatchFlashDialog(Sheet):
 
     def busy(self) -> bool:
         return self.run is not None
+
+
+def _join(names: list[str]) -> str:
+    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]

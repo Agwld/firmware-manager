@@ -5,7 +5,7 @@ from pathlib import Path
 import pytest
 
 from firmware_manager.config import Board, CanIds, Settings
-from firmware_manager.flasher import FlashError, FlashJob, PrintReporter, make_flasher
+from firmware_manager.flasher import FlashError, FlashJob, NotConnected, PrintReporter, make_flasher
 
 BOARD = Board(id="vcu", name="VCU", repo="sufst/vcu", can=CanIds(0x7E5, 0x7E6), connect_mode=1)
 
@@ -59,7 +59,7 @@ def test_libopenblt_wrong_node_times_out(srec):
         s = Settings(backend="libopenblt", transport="net", net_address="127.0.0.1", net_port=target.port)
         f = LibOpenBltFlasher(s)
         f.connect_window_s = 0.5
-        with pytest.raises(FlashError, match="did not respond"):
+        with pytest.raises(NotConnected, match="didn.t respond"):
             f.flash(FlashJob(BOARD, srec(), s), PrintReporter(sink=lambda _l: None))
         assert target.memory == {}
     finally:

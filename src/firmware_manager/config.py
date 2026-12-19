@@ -209,10 +209,10 @@ KNOWN_CAN_DEVICES = [
 ]
 
 TRANSPORTS = [
-    ("can", "CAN (car umbilical)"),
-    ("usb", "USB (direct to board)"),
-    ("rs232", "Serial / UART"),
-    ("net", "TCP/IP (Wi-Fi, for future OTA)"),
+    ("can", "CAN"),
+    ("usb", "USB"),
+    ("rs232", "Serial"),
+    ("net", "OTA"),
 ]
 
 BACKENDS = [
@@ -233,12 +233,14 @@ class Settings:
     net_address: str = ""
     net_port: int = 1000
     github_token: str = ""
+    github_user: str = ""   # login of the signed-in account, for display
     openblt_dir: str = ""  # folder holding libopenblt.dll; blank = bundled with the app
     include_prereleases: bool = True
     state_repo: str = ""      # shared state repo, owner/name; blank = this PC only
     state_branch: str = "main"
     timeout_t4_ms: int = 10000
     theme: str = "dark"  # "dark" or "light"
+    ota_kind: str = "wifi"  # OTA over "wifi" (TCP to the board) or "cellular" (not available yet)
 
     @staticmethod
     def path() -> Path:
