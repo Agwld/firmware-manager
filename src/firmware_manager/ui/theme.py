@@ -64,14 +64,14 @@ DARK = Palette(
 )
 
 LIGHT = Palette(
-    name="light", dark=False, bg="#f5f7fa", bg2="#f5f7fa", glow="rgba(0,0,0,0)",
-    fg="#0b1b33", muted="#6a7a90", card="#ffffff", card_line="#e8edf3", bar="#ffffff",
-    line="#e3e8ef", hover="#f0f4f9", field="#ffffff",
+    name="light", dark=False, bg="#e9edf2", bg2="#e9edf2", glow="rgba(0,0,0,0)",
+    fg="#0b1b33", muted="#5f6f85", card="#f9fafc", card_line="#dbe1e9", bar="#f4f6f9",
+    line="#d6dde6", hover="#eef2f7", field="#ffffff",
     chip_ok_bg="#e6f0fd", chip_ok_fg="#1557b0",
     chip_na_bg="#eef1f5", chip_na_fg="#6a7a90", chip_bad_bg="#ffecea",
     safety_bg="#fff1f0", safety_line="#f5b5b0", safety_fg="#b3261e",
-    toggle="#e9eef5", toggle_on="#ffffff",
-    carbon=("#f6f8fb", "#eff2f6", "#ffffff"), carbon_alpha=1.0, shadow=22, logo="#111317",
+    toggle="#e2e7ee", toggle_on="#ffffff",
+    carbon=("#eef1f5", "#e6eaf0", "#f8f9fb"), carbon_alpha=1.0, shadow=22, logo="#111317",
 )
 
 PALETTES = {"dark": DARK, "light": LIGHT}

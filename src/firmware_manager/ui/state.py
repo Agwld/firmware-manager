@@ -17,6 +17,7 @@ from ..suites import SuiteStore
 from .workers import CallJob, ReleasesJob
 
 SYNC_INTERVAL_MS = 5 * 60 * 1000
+BUS_INTERVAL_MS = 10 * 1000
 
 
 class AppState(QObject):
@@ -26,6 +27,7 @@ class AppState(QObject):
     suites_changed = Signal()
     message = Signal(str)            # status bar text
     sync_status = Signal(str)        # short text for the toolbar
+    bus_changed = Signal()           # adapters or boards on the bus changed
 
     def __init__(self, settings: Settings | None = None, history: History | None = None,
                  suites: SuiteStore | None = None, boards: list[Board] | None = None):
@@ -46,6 +48,17 @@ class AppState(QObject):
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.sync)
         self.timer.start(SYNC_INTERVAL_MS)
+        # live view of the bus ------------------------------------------------
+        self.adapters: list | None = None      # plugged-in adapters, None = can't tell
+        self.reported: dict = {}               # board_id -> bus.Reported, from the last probe
+        self.bus_error: str | None = None      # why the last probe couldn't run
+        self.probed = False                    # a probe has run successfully at least once
+        self.answered_ever: set[str] = self._load_answered()
+        self.busy = lambda: False              # set by the main window: True while flashing
+        self._probing = False
+        self.bus_timer = QTimer(self)
+        self.bus_timer.timeout.connect(self.probe)
+        self.bus_timer.start(BUS_INTERVAL_MS)
 
     # boards ------------------------------------------------------------------
     def board(self, board_id: str) -> Board | None:
@@ -203,6 +216,89 @@ class AppState(QObject):
             self._jobs.clear()
 
     # status ------------------------------------------------------------------
+    # bus ---------------------------------------------------------------------
+    def _answered_path(self):
+        from ..config import user_data_dir
+
+        return user_data_dir() / "bus.json"
+
+    def _load_answered(self) -> set[str]:
+        import json
+
+        try:
+            return set(json.loads(self._answered_path().read_text(encoding="utf-8")).get("answered", []))
+        except (OSError, ValueError):
+            return set()
+
+    def detect_adapters(self) -> None:
+        from ..bus import detect_adapters
+
+        def done(found):
+            self.adapters = found
+            self.bus_changed.emit()
+
+        self._run(detect_adapters, done, lambda _e: None)
+
+    def probe(self) -> None:
+        """Ask the boards on the bus what they run (CAN only, never during a flash)."""
+        if self._probing or self.busy() or self.settings.transport != "can":
+            return
+        from ..bus import discover
+
+        self._probing = True
+        boards = list(self.boards)
+
+        def done(found: dict):
+            self._probing = False
+            self.apply_probe(found)
+
+        def failed(exc):
+            self._probing = False
+            self.reported, self.bus_error = {}, str(exc)
+            self.bus_changed.emit()
+
+        self._run(lambda: discover(self.settings, boards), done, failed)
+
+    def apply_probe(self, found: dict) -> None:
+        self.reported, self.bus_error, self.probed = found, None, True
+        if not set(found) <= self.answered_ever:
+            import json
+
+            self.answered_ever |= set(found)
+            try:
+                self._answered_path().write_text(json.dumps({"answered": sorted(self.answered_ever)}))
+            except OSError:
+                pass
+        self.bus_changed.emit()
+
+    def presence(self, board_id: str) -> str:
+        """'online', 'offline' (answered before, silent now) or 'unknown'."""
+        if board_id in self.reported:
+            return "online"
+        if self.probed and self.bus_error is None and board_id in self.answered_ever:
+            return "offline"
+        return "unknown"
+
+    def off_tool(self, board_id: str) -> bool:
+        """The board runs something other than what the records say (e.g. flashed with an ST-Link)."""
+        rep = self.reported.get(board_id)
+        cur = self.history.current(board_id)
+        if not rep:
+            return False
+        if not cur:
+            return True
+        if cur.tag.startswith("local:"):
+            return False  # a local file: nothing to compare against
+        return not rep.matches(cur.tag)
+
+    def version_on_car(self, board_id: str) -> str | None:
+        """What the board runs: its own answer when it gave one, else the last recorded flash."""
+        rep = self.reported.get(board_id)
+        if rep:
+            return rep.version
+        cur = self.history.current(board_id)
+        return cur.tag if cur else None
+
     def status(self, board_id: str) -> BoardStatus:
         return compute_status(
             self.history.current(board_id),
@@ -218,5 +314,5 @@ class AppState(QObject):
         wanted = suite.wanted(board_id)
         if wanted is None:
             return None, None
-        cur = self.history.current(board_id)
-        return wanted, bool(cur and cur.tag == wanted)
+        have = self.version_on_car(board_id)
+        return wanted, bool(have and have.lstrip("v") == wanted.lstrip("v"))

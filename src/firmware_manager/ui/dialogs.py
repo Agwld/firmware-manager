@@ -31,6 +31,7 @@ LINKS = [("can", "CAN"), ("usb", "USB"), ("rs232", "Serial"), ("net", "OTA")]
 OTA_KINDS = [("wifi", "Wi-Fi"), ("cellular", "Cellular")]
 BITRATES = [1_000_000, 500_000, 250_000, 125_000]
 OTHER = "__other__"
+NONE = "__none__"
 
 
 def _combo(pairs, current) -> QComboBox:
@@ -67,9 +68,10 @@ def _repo_from_text(text: str) -> str:
 
 
 class SettingsDialog(Sheet):
-    def __init__(self, settings: Settings, parent=None):
+    def __init__(self, settings: Settings, parent=None, adapters: list | None = None):
         super().__init__("Settings", parent=parent, width=580)
         self.s = settings
+        self.adapters = adapters  # plugged-in adapters, or None when that can't be checked
 
         # connection ---------------------------------------------------------
         conn = self.conn = Section("Connection to the car")
@@ -77,14 +79,26 @@ class SettingsDialog(Sheet):
         self.link.changed.connect(self._refresh)
 
         self.can_device = QComboBox()
-        for key, label in KNOWN_CAN_DEVICES:
-            self.can_device.addItem(label, key)
+        if adapters is None:
+            for key, label in KNOWN_CAN_DEVICES:
+                self.can_device.addItem(label, key)
+            known = self.can_device.findData(settings.can_device)
+        else:  # only what is plugged in
+            for a in adapters:
+                self.can_device.addItem(a.label, (a.device, a.channel))
+            if not adapters:
+                self.can_device.addItem("No adapter connected", NONE)
+            known = next((i for i, a in enumerate(adapters)
+                          if (a.device, a.channel) == (settings.can_device, settings.can_channel)), -1)
+            if known < 0 and settings.can_device not in dict(KNOWN_CAN_DEVICES):
+                known = -1  # a custom device: falls through to "Other…"
+            elif known < 0:
+                known = 0
         self.can_device.addItem("Other…", OTHER)
-        known = self.can_device.findData(settings.can_device)
         self.can_device.setCurrentIndex(known if known >= 0 else self.can_device.count() - 1)
         self.can_device.currentIndexChanged.connect(self._refresh)
         conn.row("adapter", "CAN adapter", self.can_device)
-        self.can_custom = QLineEdit("" if known >= 0 else settings.can_device)
+        self.can_custom = QLineEdit("" if self.can_device.currentData() != OTHER else settings.can_device)
         self.can_custom.setPlaceholderText("LibOpenBLT device name, e.g. peak_pcanusb or can0")
         conn.row("custom", "Device name", self.can_custom)
         self.can_channel = QSpinBox()
@@ -243,8 +257,9 @@ class SettingsDialog(Sheet):
         t = self.link.value
         sec = self.conn
         other = self.can_device.currentData() == OTHER
+        pick_channel = other or self.adapters is None
         wifi = t == "net" and self.ota_kind.value == "wifi"
-        for key, vis in (("adapter", t == "can"), ("custom", t == "can" and other), ("channel", t == "can"),
+        for key, vis in (("adapter", t == "can"), ("custom", t == "can" and other), ("channel", t == "can" and pick_channel),
                          ("port", t == "rs232"), ("baud", t == "rs232"), ("ota", t == "net"),
                          ("cell", t == "net" and not wifi), ("addr", wifi), ("netport", wifi),
                          ("bitrate", t == "can")):
@@ -253,15 +268,22 @@ class SettingsDialog(Sheet):
         self.adjustSize()
 
     def _device_name(self) -> str:
-        if self.can_device.currentData() == OTHER:
+        d = self.can_device.currentData()
+        if d == OTHER:
             return self.can_custom.text().strip() or self.s.can_device
-        return self.can_device.currentData()
+        if d == NONE:
+            return self.s.can_device
+        return d[0] if isinstance(d, tuple) else d
+
+    def _channel(self) -> int:
+        d = self.can_device.currentData()
+        return d[1] if isinstance(d, tuple) else self.can_channel.value()
 
     def apply(self) -> Settings:
         s = self.s
         s.transport = self.link.value
         s.can_device = self._device_name()
-        s.can_channel = self.can_channel.value()
+        s.can_channel = self._channel()
         s.can_bitrate = self.can_bitrate.currentData()
         s.serial_port = self.serial_port.text().strip()
         s.serial_baud = self.serial_baud.currentData()

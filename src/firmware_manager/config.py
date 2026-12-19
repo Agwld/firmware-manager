@@ -241,6 +241,7 @@ class Settings:
     openblt_dir: str = ""  # folder holding libopenblt.dll; blank = bundled with the app
     include_prereleases: bool = True
     state_repo: str = DEFAULT_STATE_REPO  # shared state repo, owner/name; blank = this PC only
+    workspaces: dict = field(default_factory=dict)  # board id -> local dev folder (this PC only)
     developer: bool = False   # shows developer settings (shared repo); click the Settings title 20 times
     state_branch: str = "main"
     timeout_t4_ms: int = 10000

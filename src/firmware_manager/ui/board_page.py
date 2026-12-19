@@ -76,6 +76,11 @@ class BoardPage(QWidget):
         self.refresh_btn.setObjectName("link")
         self.refresh_btn.clicked.connect(lambda: self.board_id and self.state.refresh_releases(self.board_id))
         top.addWidget(self.refresh_btn)
+        code = QPushButton("Open code")
+        code.setObjectName("link")
+        code.setToolTip("Opens the board's firmware in VS Code. The first time, it clones the repo and installs the tools.")
+        code.clicked.connect(self._open_code)
+        top.addWidget(code)
         edit = QPushButton("Edit board")
         edit.setObjectName("link")
         edit.clicked.connect(lambda: self.board_id and self.edit_board.emit(self.board_id))
@@ -299,8 +304,19 @@ class BoardPage(QWidget):
         self.pill.setStyleSheet(f"QLabel {{ background:{bg}; color:{fg}; border:1px solid transparent; "
                                 "border-radius:12px; padding:0 11px; font-size:9pt; font-weight:600; }")
         self.pill.setFixedHeight(24)
-        if cur:
-            text = (f"<span style='color:{P.fg}; font-weight:600'>{cur.tag}</span>"
+        rep = self.state.reported.get(b.id)
+        presence = self.state.presence(b.id)
+        if rep:
+            text = (f"<span style='color:{theme.GOOD}'>●</span>&nbsp;<span style='color:{P.fg}; font-weight:600'>"
+                    f"{rep.version}</span><span style='color:{P.muted}'>&nbsp;&nbsp;running now"
+                    + (f" · build {rep.commit}" + (" (uncommitted changes)" if rep.dirty else "") if rep.commit else "")
+                    + "</span>")
+            if self.state.off_tool(b.id):
+                text += (f"<span style='color:{theme.BAD}'> · not what the records say"
+                         f"{f' ({cur.tag})' if cur else ''}</span>")
+        elif cur:
+            text = (("<span style='color:%s'>○</span>&nbsp;" % P.muted if presence == "offline" else "")
+                    + f"<span style='color:{P.fg}; font-weight:600'>{cur.tag}</span>"
                     f"<span style='color:{P.muted}'>&nbsp;&nbsp;on the car · flashed {ago(cur.finished_at)}"
                     f" by {cur.user or '?'}</span>")
         else:
@@ -446,6 +462,12 @@ class BoardPage(QWidget):
         self.refresh_btn.setEnabled(not busy)
         self.cancel_btn.setVisible(busy)
         self.local_btn.setVisible(not busy)
+
+    def _open_code(self) -> None:
+        from .devenv_sheet import open_dev_environment
+
+        if self.board:
+            open_dev_environment(self.board, self.state.settings, self)
 
     # ------------------------------------------------------------------ flash
     def _link_text(self) -> str:

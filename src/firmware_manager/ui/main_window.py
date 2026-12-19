@@ -62,9 +62,15 @@ class MainWindow(QMainWindow):
         state.message.connect(self._toast)
         state.suites_changed.connect(self._update_footer)
 
+        self._batch_running = False
+        state.busy = lambda: self.page.busy() or self._batch_running
+        state.bus_changed.connect(self._bus_changed)
+
         self._update_footer()
         state.refresh_releases()
         state.sync()
+        state.detect_adapters()
+        state.probe()
 
     # ------------------------------------------------------------------ chrome
     def resizeEvent(self, e):
@@ -77,6 +83,12 @@ class MainWindow(QMainWindow):
             self.grips.place()
             self.header.win_buttons["max"].update()
 
+    def _bus_changed(self) -> None:
+        self.home.refresh_all()
+        if self.page.board_id:
+            self.page.reload()
+        self._update_footer()
+
     def _toast(self, text: str) -> None:
         self.footer.target.setToolTip(text)
         self.footer.sync.setToolTip(text)
@@ -86,8 +98,14 @@ class MainWindow(QMainWindow):
         if s.backend == "simulated":
             self.footer.set_link("Simulator", "no hardware", None)
         elif s.transport == "can":
-            name = dict(KNOWN_CAN_DEVICES).get(s.can_device, s.can_device)
-            self.footer.set_link(name.split(" (")[0], f"channel {s.can_channel}", None)
+            name = dict(KNOWN_CAN_DEVICES).get(s.can_device, s.can_device).split(" (")[0]
+            ads = self.state.adapters
+            if ads is not None and not any(a.device == s.can_device and a.channel == s.can_channel for a in ads):
+                self.footer.set_link(name, "not connected", False)
+            else:
+                n = len(self.state.reported)
+                detail = f"{n} board{'s' if n != 1 else ''} on the bus" if self.state.probed else f"channel {s.can_channel}"
+                self.footer.set_link(name, detail, True if ads is not None or self.state.probed else None)
         else:
             self.footer.set_link(dict(TRANSPORTS).get(s.transport, s.transport), "", None)
         if s.transport == "can":
@@ -137,13 +155,17 @@ class MainWindow(QMainWindow):
         if self.page.busy():
             notify(self, "Busy", "A board is being flashed already.")
             return
-        BatchFlashDialog(self.state, board_ids, self).exec()
+        self._batch_running = True
+        try:
+            BatchFlashDialog(self.state, board_ids, self).exec()
+        finally:
+            self._batch_running = False
 
     def open_settings(self) -> None:
         if self.page.busy():
             notify(self, "Busy", "Settings can't change during a flash.")
             return
-        dlg = SettingsDialog(self.state.settings, self)
+        dlg = SettingsDialog(self.state.settings, self, self.state.adapters)
         if dlg.exec():
             self.state.settings = dlg.apply()
             self._update_footer()

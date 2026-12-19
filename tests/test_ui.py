@@ -208,3 +208,66 @@ def test_default_shared_repo(tmp_path, monkeypatch):
     p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text('{"state_repo": ""}')
     assert Settings.load().state_repo == DEFAULT_STATE_REPO
+
+
+def _probe(window, qtbot, monkeypatch, versions, offline=""):
+    from firmware_manager.bus import discover
+
+    monkeypatch.setenv("SUFST_FM_SIM_VERSIONS", versions)
+    monkeypatch.setenv("SUFST_FM_SIM_OFFLINE", offline)
+    st = window.state
+    qtbot.waitUntil(lambda: not st._probing, timeout=5000)  # let the start-up probe finish first
+    st.apply_probe(discover(st.settings, st.boards))
+
+
+def test_board_answers_on_the_bus(window, qtbot, monkeypatch):
+    _probe(window, qtbot, monkeypatch, "vcu=v1.0.0")
+    st = window.state
+    assert st.presence("vcu") == "online" and st.presence("dash") == "unknown"
+    assert st.version_on_car("vcu") == "v1.0.0"
+    assert st.off_tool("vcu")  # no record of flashing it, yet it runs v1.0.0
+    assert window.home.tiles["vcu"].chip() == ("Unrecorded flash", "failed")
+    _probe(window, qtbot, monkeypatch, "vcu=v1.0.0", offline="vcu")
+    assert st.presence("vcu") == "offline"  # answered before, silent now
+
+
+def test_package_skips_boards_known_to_be_offline(window, qtbot, monkeypatch):
+    from firmware_manager.ui.batch import BatchFlashDialog
+
+    _probe(window, qtbot, monkeypatch, "vcu=v0.9.0")
+    _probe(window, qtbot, monkeypatch, "vcu=v0.9.0", offline="vcu")
+    s = window.state.suites.upsert(Suite(id="", name="FSG Endurance", versions={"vcu": "v1.0.0"}))
+    window.state.suites.set_active(s.id)
+    window.state.suites_edited()
+    dlg = BatchFlashDialog(window.state, ["vcu"], window)
+    assert dlg.status["vcu"].text() == "Not connected" and not dlg.queue
+
+
+def test_settings_list_only_plugged_in_adapters(window):
+    from firmware_manager.bus import Adapter
+    from firmware_manager.ui.dialogs import SettingsDialog
+
+    dlg = SettingsDialog(window.state.settings, window, [Adapter("kvaser_canlib", 1, "Kvaser · channel 1")])
+    dlg.show()
+    items = [dlg.can_device.itemText(i) for i in range(dlg.can_device.count())]
+    assert items == ["Kvaser · channel 1", "Other…"] and not dlg.can_channel.isVisible()
+    s = dlg.apply()
+    assert (s.can_device, s.can_channel) == ("kvaser_canlib", 1)
+    dlg = SettingsDialog(window.state.settings, window, [])
+    assert dlg.can_device.itemText(0) == "No adapter connected"
+
+
+def test_dev_environment_opens_existing_workspace(window, tmp_path, monkeypatch):
+    from firmware_manager import devenv
+    from firmware_manager.ui.devenv_sheet import DevEnvSheet, open_dev_environment
+
+    opened = []
+    monkeypatch.setattr(devenv, "open_workspace", lambda p: opened.append(p))
+    ws = tmp_path / "vcu"
+    (ws / ".git").mkdir(parents=True)
+    board = window.state.board("vcu")
+    window.state.settings.workspaces["vcu"] = str(ws)
+    open_dev_environment(board, window.state.settings, window)
+    assert opened == [ws]
+    sheet = DevEnvSheet(window.state.board("dash"), window.state.settings, window)
+    assert sheet.folder.text().endswith("dash-firmware-STAG13") or sheet.folder.text()

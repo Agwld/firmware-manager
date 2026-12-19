@@ -173,13 +173,17 @@ class BoardCard(Card):
         b = self.board
         st = self.state.status(b.id)
         cur = self.state.history.current(b.id)
+        presence = self.state.presence(b.id)
+        rep = self.state.reported.get(b.id)
         lines = [f"{b.name}: {b.description}" if b.description else b.name,
+                 {"online": f"On the bus, running {rep.version if rep else '?'}",
+                  "offline": "Not answering on the bus", "unknown": ""}[presence],
                  f"On the car: {cur.tag} ({ago(cur.finished_at)})" if cur else "On the car: no record",
                  f"Latest release: {st.latest_tag or 'unknown'}"]
         wanted, ok = self.state.suite_match(b.id)
         if wanted:
             lines.append(f"{terms.SET} wants {wanted}" + ("" if ok else " (doesn't match)"))
-        self.setToolTip("\n".join(lines))
+        self.setToolTip("\n".join(x for x in lines if x))
         self.update()
 
     def chip(self) -> tuple[str, str]:
@@ -188,6 +192,8 @@ class BoardCard(Card):
 
         if self.board.id in self.state.loading and self.board.id not in self.state.releases:
             return "Checking…", "na"
+        if self.state.off_tool(self.board.id):
+            return "Unrecorded flash", "failed"
         st = self.state.status(self.board.id)
         if st.state is State.UPDATE_AVAILABLE:
             return f"Update to {st.latest_tag}", "update"
@@ -207,6 +213,17 @@ class BoardCard(Card):
         r = self._frame(p)
         paint_board_art(p, QRectF(r.x() + 8, r.y() + 14, r.width() - 16, 140), self.board)
 
+        presence = self.state.presence(self.board.id)
+        if presence != "unknown":  # live dot: answering on the bus, or silent
+            dot = QRectF(r.x() + 16, r.y() + 16, 9, 9)
+            if presence == "online":
+                p.setPen(Qt.NoPen)
+                p.setBrush(QColor(theme.GOOD))
+            else:
+                p.setPen(QPen(QColor(P.muted), 1.4))
+                p.setBrush(Qt.NoBrush)
+            p.drawEllipse(dot)
+
         x, w = r.x() + 18, r.width() - 36
         f = QFont(p.font())
         f.setPointSizeF(12.5)
@@ -222,12 +239,12 @@ class BoardCard(Card):
         p.drawText(QRectF(x, 192, w, 18), Qt.AlignLeft | Qt.AlignVCenter,
                    p.fontMetrics().elidedText(self.board.description, Qt.ElideRight, int(w)))
 
-        cur = self.state.history.current(self.board.id)
         f.setPointSizeF(10.5)
         f.setWeight(QFont.Medium)
         p.setFont(f)
         p.setPen(QColor(P.fg))
-        version = cur.tag.replace("local:", "") if cur else "—"
+        version = self.state.version_on_car(self.board.id) or "—"
+        version = version.replace("local:", "")
         text, key = self.chip()
         cf = QFont(f)
         cf.setPointSizeF(9)
@@ -584,9 +601,8 @@ class TargetPanel(QFrame):
         off = [b for b in part if not self.state.suite_match(b.id)[1]]
         self.sub.setText(f"{len(part) - len(off)} of {len(part)} boards match")
         for b in off[:3]:
-            cur = self.state.history.current(b.id)
             row = QLabel(f"<span style='color:{P.fg}; font-weight:500'>{b.name}</span>")
-            have = cur.tag if cur else "No record"
+            have = self.state.version_on_car(b.id) or "No record"
             right = QLabel(f"{have} → {suite.wanted(b.id)}")
             right.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
             w = QWidget()
@@ -736,6 +752,12 @@ class HomePage(QWidget):
         win = self.window()
         k = ui_scale(win.width(), win.height())
         self.rail.set_scale(k)
+        if abs(k - getattr(self, "_k", 1.0)) >= 0.05:  # text grows with the cards
+            self._k = k
+            self.setStyleSheet(
+                f"QWidget {{ font-size: {10 * k:.1f}pt; }} QLabel#h1 {{ font-size: {17 * k:.1f}pt; }}"
+                f" QLabel#panelTitle {{ font-size: {10.5 * k:.1f}pt; }} QLabel#big {{ font-size: {14 * k:.1f}pt; }}"
+                f" QPushButton#link {{ font-size: {10 * k:.1f}pt; }}")
         side = round(MIN_SIDE * k)
         self.head.setContentsMargins(side, 0, side, 0)
         self.panels.layout().setContentsMargins(side, 0, side, 0)

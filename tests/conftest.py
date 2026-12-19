@@ -13,6 +13,7 @@ def isolated_home(tmp_path, monkeypatch):
     home = tmp_path / "home"
     home.mkdir()
     monkeypatch.setenv("SUFST_FM_HOME", str(home))
+    monkeypatch.setenv("SUFST_FM_SIM_ADAPTERS", "peak_pcanusb:0")  # never probe real CAN drivers in tests
     return home
 
 

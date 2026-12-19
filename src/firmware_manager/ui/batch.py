@@ -31,11 +31,10 @@ class BatchFlashDialog(Sheet):
             if not b or not self.suite:
                 continue
             want = self.suite.wanted(bid)
-            cur = state.history.current(bid)
             rel = next((r for r in state.releases.get(bid) or [] if r.tag == want), None)
             asset = rel.pick_asset(b.asset) if rel else None
             name = QLabel(f"<b>{b.name}</b>")
-            change = QLabel(f"{cur.tag if cur else 'No record'}  →  {want}")
+            change = QLabel(f"{state.version_on_car(bid) or 'No record'}  →  {want}")
             change.setObjectName("muted")
             st = QLabel()
             st.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
@@ -43,12 +42,13 @@ class BatchFlashDialog(Sheet):
             bar = QProgressBar()
             bar.setTextVisible(False)
             bar.setFixedWidth(110)
-            problem = ("Release not found" if not rel else "No firmware file" if not asset else
+            problem = ("Not connected" if state.presence(bid) == "offline" else
+                       "Release not found" if not rel else "No firmware file" if not asset else
                        "Can't use this link" if not (state.settings.backend == "simulated"
                                                      or b.supports(state.settings.transport)) else "")
             if problem:
                 st.setText(problem)
-                st.setStyleSheet(f"color:{theme.BAD}")
+                st.setStyleSheet(f"color:{theme.P.muted if problem == 'Not connected' else theme.BAD}")
                 bar.hide()
             else:
                 st.setText("Waiting")
