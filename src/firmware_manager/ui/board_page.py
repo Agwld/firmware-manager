@@ -29,6 +29,16 @@ def _label_of(pairs, key):
     return dict(pairs).get(key, key)
 
 
+def _when_col(r) -> str:
+    """Date for a release; for a date-named build the name already has the date, so who and when."""
+    if not r.published_at:
+        return ""
+    t = r.published_at.astimezone()
+    if r.kind == "build":
+        return " · ".join(x for x in (t.strftime("%H:%M"), r.author) if x)
+    return t.strftime("%d %b %Y")
+
+
 def _first_line(text: str) -> str:
     for line in (text or "").splitlines():
         line = line.strip().lstrip("#*-• ").strip()
@@ -393,7 +403,7 @@ class BoardPage(QWidget):
             title = r.tag if r.name in ("", r.tag) else f"{r.tag}   {r.name}"
             items = [
                 QTableWidgetItem(title),
-                QTableWidgetItem(r.published_at.astimezone().strftime("%d %b %Y") if r.published_at else ""),
+                QTableWidgetItem(_when_col(r)),
                 QTableWidgetItem(_first_line(r.body)),
                 QTableWidgetItem("  ·  ".join(tags)),
             ]
