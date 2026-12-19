@@ -2,41 +2,29 @@
 
 from __future__ import annotations
 
-from PySide6.QtWidgets import (
-    QDialog, QGridLayout, QHBoxLayout, QLabel, QPlainTextEdit, QProgressBar, QPushButton, QVBoxLayout,
-)
+from PySide6.QtCore import Qt
+from PySide6.QtWidgets import QLabel, QPlainTextEdit, QProgressBar
 
 from . import terms, theme
+from .sheet import Section, Sheet
 from .state import AppState
 from .workers import FlashRun
 
 
-class BatchFlashDialog(QDialog):
+class BatchFlashDialog(Sheet):
     def __init__(self, state: AppState, board_ids: list[str], parent=None):
-        super().__init__(parent)
-        self.state = state
         self.suite = state.suites.active
-        self.setWindowTitle(f"Flash {terms.set_}")
-        self.setMinimumWidth(560)
+        super().__init__(f"Bring the car to {self.suite.name if self.suite else '?'}",
+                         "Boards are flashed one at a time over the current link. Keep LV power on and "
+                         "the tractive system off.", parent=parent, width=560)
+        self.state = state
         self.run: FlashRun | None = None
         self.queue: list[tuple] = []   # (board, release, asset)
         self.results: dict[str, str] = {}
 
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(24, 20, 24, 20)
-        lay.setSpacing(12)
-        title = QLabel(f"Bring the car to {self.suite.name if self.suite else '?'}")
-        title.setObjectName("big")
-        lay.addWidget(title)
-        note = QLabel("Each board is flashed in turn over the current connection. "
-                      "Keep LV power on and the tractive system off.")
-        note.setObjectName("muted")
-        note.setWordWrap(True)
-        lay.addWidget(note)
-
-        grid = QGridLayout()
-        grid.setHorizontalSpacing(16)
-        grid.setVerticalSpacing(6)
+        box = Section()
+        grid = box.grid
+        grid.setColumnMinimumWidth(0, 0)
         self.status: dict[str, QLabel] = {}
         self.bars: dict[str, QProgressBar] = {}
         for i, bid in enumerate(board_ids):
@@ -48,22 +36,19 @@ class BatchFlashDialog(QDialog):
             rel = next((r for r in state.releases.get(bid) or [] if r.tag == want), None)
             asset = rel.pick_asset(b.asset) if rel else None
             name = QLabel(f"<b>{b.name}</b>")
-            change = QLabel(f"{cur.tag if cur else 'no record'} → {want}")
+            change = QLabel(f"{cur.tag if cur else 'no record'}  →  {want}")
             change.setObjectName("muted")
             st = QLabel()
+            st.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            st.setMinimumWidth(110)
             bar = QProgressBar()
             bar.setTextVisible(False)
-            bar.setFixedWidth(120)
-            if not rel:
-                st.setText("Release not found")
-                st.setStyleSheet(f"color:{theme.BAD}")
-                bar.hide()
-            elif not asset:
-                st.setText("No firmware file")
-                st.setStyleSheet(f"color:{theme.BAD}")
-                bar.hide()
-            elif not (state.settings.backend == "simulated" or b.supports(state.settings.transport)):
-                st.setText("Can't use this link")
+            bar.setFixedWidth(110)
+            problem = ("Release not found" if not rel else "No firmware file" if not asset else
+                       "Can't use this link" if not (state.settings.backend == "simulated"
+                                                     or b.supports(state.settings.transport)) else "")
+            if problem:
+                st.setText(problem)
                 st.setStyleSheet(f"color:{theme.BAD}")
                 bar.hide()
             else:
@@ -74,32 +59,26 @@ class BatchFlashDialog(QDialog):
                 grid.addWidget(w, i, c)
             self.status[bid], self.bars[bid] = st, bar
         grid.setColumnStretch(1, 1)
-        lay.addLayout(grid)
+        self.add(box)
 
         self.log = QPlainTextEdit()
         self.log.setReadOnly(True)
         self.log.setFixedHeight(130)
         self.log.setStyleSheet("font-family: Consolas, 'Cascadia Mono', monospace; font-size: 9pt;")
         self.log.hide()
-        lay.addWidget(self.log)
+        self.add(self.log)
 
-        row = QHBoxLayout()
-        self.log_btn = QPushButton("Show log")
+        self.log_btn = self.button("Show log", self._toggle_log, left=True)
         self.log_btn.setObjectName("link")
-        self.log_btn.clicked.connect(lambda: (self.log.setVisible(not self.log.isVisible()),
-                                              self.log_btn.setText("Hide log" if self.log.isVisible()
-                                                                   else "Show log")))
-        row.addWidget(self.log_btn)
-        row.addStretch()
-        self.close_btn = QPushButton("Cancel")
-        self.close_btn.clicked.connect(self._close)
-        row.addWidget(self.close_btn)
-        self.go_btn = QPushButton(f"Flash {len(self.queue)} board{'s' if len(self.queue) != 1 else ''}")
-        self.go_btn.setObjectName("primary")
+        self.close_btn = self.button("Cancel", self._close)
+        n = len(self.queue)
+        self.go_btn = self.button(f"Flash {n} board{'s' if n != 1 else ''}", self._start, primary=True)
         self.go_btn.setEnabled(bool(self.queue))
-        self.go_btn.clicked.connect(self._start)
-        row.addWidget(self.go_btn)
-        lay.addLayout(row)
+
+    def _toggle_log(self) -> None:
+        self.log.setVisible(not self.log.isVisible())
+        self.log_btn.setText("Hide log" if self.log.isVisible() else "Show log")
+        self.adjustSize()
 
     def _start(self) -> None:
         self.go_btn.setEnabled(False)

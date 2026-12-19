@@ -217,7 +217,6 @@ TRANSPORTS = [
 
 BACKENDS = [
     ("libopenblt", "LibOpenBLT (built in)"),
-    ("bootcommander", "BootCommander.exe"),
     ("simulated", "Simulated (no hardware)"),
 ]
 
@@ -234,7 +233,7 @@ class Settings:
     net_address: str = ""
     net_port: int = 1000
     github_token: str = ""
-    openblt_dir: str = ""  # folder holding libopenblt.dll / BootCommander.exe; blank = bundled
+    openblt_dir: str = ""  # folder holding libopenblt.dll; blank = bundled with the app
     include_prereleases: bool = True
     state_repo: str = ""      # shared state repo, owner/name; blank = this PC only
     state_branch: str = "main"
@@ -255,6 +254,8 @@ class Settings:
         except (OSError, json.JSONDecodeError):
             return cls()
         known = {k: v for k, v in raw.items() if k in cls.__dataclass_fields__}
+        if known.get("backend") not in dict(BACKENDS):
+            known["backend"] = "libopenblt"   # e.g. the removed BootCommander backend
         return cls(**known)
 
     def save(self) -> None:

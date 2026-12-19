@@ -43,13 +43,10 @@ with **LibOpenBLT**, the same library OpenBLT's own **BootCommander** tool is bu
 | Serial | UART | |
 | TCP/IP | Future Wi-Fi OTA | |
 
-Three interchangeable backends (Settings → Flashing):
-
-- **LibOpenBLT (default)**: calls `libopenblt.dll` directly. Mirrors BootCommander's sequence:
-  connect, info-table check, erase in 32 KiB chunks, program in 256 byte chunks, start the new firmware.
-- **BootCommander.exe**: runs the real BootCommander and parses its output, if you want the exact
-  same tool you'd use by hand.
-- **Simulated**: no hardware, for trying the app.
+The app ships with `libopenblt.dll` and calls it directly, so there is nothing to install or
+choose. It mirrors BootCommander's sequence: connect, info-table check, erase in 32 KiB chunks,
+program in 256 byte chunks, start the new firmware. Run with `--simulate` to try the app without
+hardware.
 
 ### One bus, many boards
 
@@ -108,7 +105,7 @@ Without a state repo the app works the same, but only for that PC.
 
 ```bash
 pip install -e ".[dev]"
-python tools/fetch_openblt.py      # downloads libopenblt.dll + BootCommander.exe into vendor/openblt
+python tools/fetch_openblt.py      # downloads libopenblt.dll into vendor/openblt
 python -m firmware_manager          # add --simulate to try it without hardware
 ```
 
@@ -146,7 +143,7 @@ src/firmware_manager/
   sharedstate.py   sync through the GitHub state repo
   suites.py        firmware packages (called suites in code)
   status.py        up to date / update available logic
-  flasher/         libopenblt.py, bootcommander.py, simulated.py
+  flasher/         libopenblt.py, simulated.py
   ui/              Qt windows and dialogs
 tools/             fetch_openblt.py, PyInstaller launcher
 tests/
@@ -154,6 +151,6 @@ tests/
 
 ## Licence note
 
-OpenBLT, including LibOpenBLT and BootCommander, is GPLv3 (or a commercial licence from Feaser).
+OpenBLT, including LibOpenBLT, is GPLv3 (or a commercial licence from Feaser).
 The Windows build bundles those binaries, so if the app is shared outside the team, distribute it
 under GPLv3-compatible terms.

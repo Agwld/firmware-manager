@@ -1,5 +1,5 @@
 # PyInstaller spec: python -m PyInstaller firmware-manager.spec
-# Run tools/fetch_openblt.py first so vendor/openblt holds libopenblt.dll and BootCommander.exe.
+# Run tools/fetch_openblt.py first so vendor/openblt holds libopenblt.dll.
 from pathlib import Path
 
 root = Path(SPECPATH)

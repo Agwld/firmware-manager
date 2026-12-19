@@ -9,16 +9,17 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtCore import QRectF
 from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import (
-    QAbstractItemView, QFileDialog, QFrame, QHBoxLayout, QHeaderView, QLabel, QMessageBox, QPlainTextEdit,
+    QAbstractItemView, QDialog, QFileDialog, QFrame, QHBoxLayout, QHeaderView, QLabel, QPlainTextEdit,
     QProgressBar, QPushButton, QStackedWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
-from ..config import BACKENDS, KNOWN_CAN_DEVICES, TRANSPORTS
+from ..config import KNOWN_CAN_DEVICES, TRANSPORTS
 from ..github import Release, version_key
 from ..status import latest_release
 from . import terms, theme
 from .home import ago, paint_board_art
 from .state import AppState
+from .sheet import Section, Sheet, notify
 from .workers import FlashRun
 
 
@@ -320,7 +321,7 @@ class BoardPage(QWidget):
             link = f"TCP/IP {s.net_address}:{s.net_port}"
         else:
             link = f"Serial {s.serial_port} @ {s.serial_baud}"
-        backend = "" if s.backend == "libopenblt" else f" · {_label_of(BACKENDS, s.backend)}"
+        backend = " · simulator" if s.backend == "simulated" else ""
         self.link_btn.setText(f"{link}{backend}  ·  Change")
 
         self._fill_releases()
@@ -447,37 +448,50 @@ class BoardPage(QWidget):
         self.local_btn.setVisible(not busy)
 
     # ------------------------------------------------------------------ flash
+    def _link_text(self) -> str:
+        s, b = self.state.settings, self.board
+        if s.backend == "simulated":
+            return "Simulator (no hardware)"
+        if s.transport == "can":
+            dev = dict(KNOWN_CAN_DEVICES).get(s.can_device, s.can_device).split(" (")[0]
+            slot = f" · slot {b.can_slot}" if b.can_slot is not None else ""
+            return f"CAN-S · {dev}{slot}"
+        return {"usb": "USB", "net": f"TCP {s.net_address}:{s.net_port}"}.get(
+            s.transport, f"Serial {s.serial_port}")
+
     def _confirm(self, what: str, release: Release | None) -> bool:
         b = self.board
         s = self.state.settings
         cur = self.state.history.current(b.id)
-        lines = [f"Flash <b>{what}</b> to <b>{b.name}</b>?"]
-        if cur:
-            lines.append(f"Currently on car: {cur.tag}")
-            if release and not cur.tag.startswith("local:") and version_key(release.tag) < version_key(cur.tag):
-                lines.append("<span style='color:#f5a623'><b>This is a downgrade.</b></span>")
-        if release and release.prerelease:
-            lines.append("<span style='color:#f5a623'>This is a pre-release.</span>")
-        lines.append(f"Via {_label_of(BACKENDS, s.backend)} over {_label_of(TRANSPORTS, s.transport)}.")
+        sheet = Sheet(f"Flash {what} to {b.name}?", parent=self, width=460)
+        info = Section()
+        warn = ""
+        if cur and release and not cur.tag.startswith("local:") and version_key(release.tag) < version_key(cur.tag):
+            warn = "Downgrade"
+        elif release and release.prerelease:
+            warn = "Pre-release"
+        new = QLabel(f"<b>{what}</b>" + (f"&nbsp;&nbsp;<span style='color:{theme.BAD}; font-weight:600'>"
+                                         f"{warn}</span>" if warn else ""))
+        info.row("on", "On the car", QLabel(cur.tag if cur else "No record"))
+        info.row("new", "New", new)
+        info.row("via", "Via", QLabel(self._link_text()))
+        sheet.add(info)
         if s.backend != "simulated":
-            lines.append("Make sure the car is safe (tractive system off) and LV power stays on.")
-        box = QMessageBox(self)
-        box.setIcon(QMessageBox.Question)
-        box.setWindowTitle("Confirm flash")
-        box.setTextFormat(Qt.RichText)
-        box.setText("<br>".join(lines))
-        box.setStandardButtons(QMessageBox.Yes | QMessageBox.Cancel)
-        box.setDefaultButton(QMessageBox.Cancel)
-        return box.exec() == QMessageBox.Yes
+            note = QLabel("Tractive system off, LV power on, and keep the cable connected until it finishes.")
+            note.setObjectName("muted")
+            note.setWordWrap(True)
+            sheet.add(note)
+        sheet.button("Cancel", sheet.reject)
+        sheet.button(f"Flash {what}" if len(what) < 18 else "Flash", sheet.accept, primary=True)
+        return sheet.exec() == QDialog.Accepted
 
     def _link_ok(self) -> bool:
         b, t = self.board, self.state.settings.transport
         if self.state.settings.backend == "simulated" or b.supports(t):
             return True
-        QMessageBox.warning(
-            self, "Not supported",
-            f"{b.name} can't be flashed over {_label_of(TRANSPORTS, t)}. It supports: "
-            + ", ".join(_label_of(TRANSPORTS, x) for x in b.links) + ". Change it under Connection.")
+        notify(self, f"{b.name} can't use {_label_of(TRANSPORTS, t).split(' (')[0]}",
+               "It can be flashed over " + ", ".join(_label_of(TRANSPORTS, x).split(" (")[0] for x in b.links)
+               + ". Change the link in Settings.")
         return False
 
     def _flash_selected(self) -> None:
@@ -487,7 +501,7 @@ class BoardPage(QWidget):
             return
         asset = r.pick_asset(b.asset)
         if not asset:
-            QMessageBox.warning(self, "No firmware file", f"{r.tag} has no .srec or .zip asset to flash.")
+            notify(self, "No firmware file", f"{r.tag} has no .srec or .zip file attached to flash.")
             return
         if self._confirm(r.tag, r):
             self._start(FlashRun(b, self.state.settings, self.state.history, release=r, asset=asset))
@@ -532,10 +546,10 @@ class BoardPage(QWidget):
         self.state.message.emit(msg)
         self.state.sync()  # share the result with the team
         if ok:
-            QMessageBox.information(self, "Flash complete", msg)
+            notify(self, "Flash complete", msg, "ok")
         else:
-            QMessageBox.critical(self, "Flash failed", msg + "\n\nSee the log for details. The board "
-                                 "stays in its bootloader, so you can retry straight away.")
+            notify(self, "Flash failed", msg + "\n\nThe log has the details. The board stays in its "
+                   "bootloader, so you can try again straight away.", "error")
 
     def _cancel(self) -> None:
         if self.run:
@@ -544,7 +558,7 @@ class BoardPage(QWidget):
 
     def _go_back(self) -> None:
         if self.run:
-            QMessageBox.information(self, "Flash in progress", "Wait for the flash to finish or cancel it first.")
+            notify(self, "Flash in progress", "Wait for the flash to finish, or cancel it first.")
             return
         self.back.emit()
 

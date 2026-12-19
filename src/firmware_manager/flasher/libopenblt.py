@@ -1,4 +1,4 @@
-"""Flash through LibOpenBLT, the host library BootCommander itself is built on.
+"""Flash through LibOpenBLT, OpenBLT's host library (the one BootCommander is built on).
 
 A small ctypes wrapper is used instead of Feaser's python package, because that package
 only looks for the shared library in the current working directory.

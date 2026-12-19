@@ -11,10 +11,6 @@ def make_flasher(settings: Settings) -> Flasher:
         from .libopenblt import LibOpenBltFlasher
 
         return LibOpenBltFlasher(settings)
-    if settings.backend == "bootcommander":
-        from .bootcommander import BootCommanderFlasher
-
-        return BootCommanderFlasher(settings)
     if settings.backend == "simulated":
         from .simulated import SimulatedFlasher
 

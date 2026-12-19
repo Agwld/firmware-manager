@@ -159,7 +159,13 @@ def logo_pixmap(height: int, dpr: float = 2.0) -> QPixmap:
 
 
 # ---------------------------------------------------------------- stylesheet
+def _res(name: str) -> str:
+    return str(resources.files("firmware_manager").joinpath("resources", name)).replace("\\", "/")
+
+
 def stylesheet() -> str:
+    chevron = _res(f"chevron-{P.name}.svg")
+    check = _res("check.svg")
     return f"""
 * {{ font-family: {FONT}; }}
 QWidget {{ color: {P.fg}; font-size: 10pt; }}
@@ -197,14 +203,33 @@ QFrame#panel {{ background: {P.card}; border: 1px solid {P.card_line}; border-ra
 QFrame#panel QLabel {{ background: transparent; }}
 
 QLineEdit, QComboBox, QSpinBox, QPlainTextEdit, QTextBrowser, QListWidget {{
-    background: {P.field}; border: 1px solid {P.line}; border-radius: 8px; padding: 5px 7px;
-    selection-background-color: {ACCENT}; selection-color: #ffffff;
+    background: {P.field}; border: 1px solid {P.line}; border-radius: 8px; padding: 6px 9px;
+    selection-background-color: {ACCENT}; selection-color: #ffffff; min-height: 18px;
 }}
-QComboBox::drop-down {{ border: none; }}
-QComboBox QAbstractItemView {{ background: {P.card}; border: 1px solid {P.line}; }}
+QLineEdit:focus, QComboBox:focus, QSpinBox:focus {{ border-color: {ACCENT}; }}
+QLineEdit:disabled, QComboBox:disabled, QSpinBox:disabled {{ color: {P.muted}; }}
+QComboBox {{ padding-right: 26px; }}
+QComboBox::drop-down {{ border: none; width: 26px; subcontrol-origin: padding; subcontrol-position: center right; }}
+QComboBox::down-arrow {{ image: url("{chevron}"); width: 12px; height: 12px; }}
+QComboBox QAbstractItemView {{ background: {P.card}; border: 1px solid {P.line}; border-radius: 8px;
+    padding: 4px; outline: 0; selection-background-color: {P.hover}; selection-color: {P.fg}; }}
+QSpinBox::up-button, QSpinBox::down-button {{ width: 0; border: none; }}
 QGroupBox {{ border: 1px solid {P.line}; border-radius: 10px; margin-top: 14px; padding-top: 10px; }}
 QGroupBox::title {{ subcontrol-origin: margin; left: 12px; padding: 0 4px; color: {P.muted}; }}
-QCheckBox {{ background: transparent; }}
+QCheckBox {{ background: transparent; spacing: 8px; }}
+QCheckBox::indicator {{ width: 16px; height: 16px; border-radius: 5px; border: 1px solid {P.line};
+    background: {P.field}; }}
+QCheckBox::indicator:checked {{ background: {ACCENT}; border-color: {ACCENT}; image: url("{check}"); }}
+QDialog#sheet {{ background: {P.bg}; }}
+QLabel#sheetTitle {{ font-size: 15pt; font-weight: 650; }}
+QPushButton#seg {{ border: 1px solid {P.line}; border-radius: 12px; padding: 4px 14px; color: {P.muted};
+    background: {P.card}; font-weight: 500; }}
+QPushButton#seg:checked {{ border-color: {ACCENT}; color: {P.fg}; background: {P.chip_ok_bg}; font-weight: 600; }}
+QPushButton#danger {{ background: {BAD}; color: #ffffff; border: none; }}
+QPushButton#dangerLink {{ border: none; color: {BAD}; padding: 7px 4px; font-weight: 500; }}
+QPushButton#dangerLink:hover {{ background: transparent; text-decoration: underline; }}
+QPushButton#rowLink {{ border: none; padding: 2px 6px; color: {P.muted}; font-weight: 500; }}
+QPushButton#rowLink:hover {{ color: {ACCENT}; background: transparent; }}
 
 QTableWidget {{ border: none; background: transparent; gridline-color: transparent; outline: 0; }}
 QTableWidget::item {{ padding: 9px 8px; border-top: 1px solid {P.line}; }}
@@ -218,7 +243,7 @@ QScrollArea {{ border: none; }}
 QScrollBar:vertical {{ background: transparent; width: 10px; }}
 QScrollBar::handle:vertical {{ background: {P.line}; border-radius: 5px; min-height: 30px; }}
 QScrollBar::add-line, QScrollBar::sub-line {{ height: 0; width: 0; }}
-QDialog, QMessageBox {{ background: {P.card}; }}
+QDialog, QMessageBox {{ background: {P.bg}; }}
 QToolTip {{ background: {P.card}; color: {P.fg}; border: 1px solid {P.line}; padding: 4px; }}
 QMenu {{ background: {P.card}; border: 1px solid {P.line}; padding: 4px; }}
 QMenu::item {{ padding: 6px 18px; border-radius: 6px; }}

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from PySide6.QtWidgets import QApplication, QFileDialog, QMainWindow, QMessageBox, QStackedWidget, QVBoxLayout
+from PySide6.QtWidgets import QApplication, QFileDialog, QMainWindow, QStackedWidget, QVBoxLayout
 
 from .. import __version__
 from ..config import APP_NAME, KNOWN_CAN_DEVICES, TRANSPORTS
@@ -12,6 +12,7 @@ from .board_page import BoardPage
 from .chrome import Background, Footer, Header
 from .dialogs import BoardDialog, HistoryDialog, SettingsDialog, SuitesDialog
 from .home import HomePage
+from .sheet import notify
 from .state import AppState
 
 
@@ -122,13 +123,13 @@ class MainWindow(QMainWindow):
 
     def flash_boards(self, board_ids: list) -> None:
         if self.page.busy():
-            QMessageBox.information(self, "Busy", "A board is being flashed already.")
+            notify(self, "Busy", "A board is being flashed already.")
             return
         BatchFlashDialog(self.state, board_ids, self).exec()
 
     def open_settings(self) -> None:
         if self.page.busy():
-            QMessageBox.information(self, "Busy", "Settings can't change during a flash.")
+            notify(self, "Busy", "Settings can't change during a flash.")
             return
         dlg = SettingsDialog(self.state.settings, self)
         if dlg.exec():
@@ -171,8 +172,7 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, e):
         if self.page.busy():
-            QMessageBox.warning(self, "Flash in progress",
-                                "A board is being flashed. Wait for it to finish or cancel it first.")
+            notify(self, "Flash in progress", "A board is being flashed. Wait for it to finish or cancel it first.")
             e.ignore()
             return
         super().closeEvent(e)

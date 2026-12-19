@@ -2,7 +2,7 @@
 
     python tools/fetch_openblt.py
 
-LibOpenBLT and BootCommander are part of OpenBLT (GPLv3, https://github.com/feaser/openblt).
+LibOpenBLT is part of OpenBLT (GPLv3, https://github.com/feaser/openblt).
 They are pinned to one commit so every build of the app flashes the same way.
 """
 
@@ -14,7 +14,7 @@ import urllib.request
 from pathlib import Path
 
 OPENBLT_COMMIT = "cb5ec4790180432672060ee03a670623246669c7"  # LibOpenBLT 1.06.00
-FILES = ["Host/libopenblt.dll", "Host/BootCommander.exe", "Host/libseednkey.dll", "Doc/license.html"]
+FILES = ["Host/libopenblt.dll", "Host/libseednkey.dll", "Doc/license.html"]
 BASE = f"https://raw.githubusercontent.com/feaser/openblt/{OPENBLT_COMMIT}/"
 
 

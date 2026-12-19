@@ -50,7 +50,7 @@ def test_open_board_and_flash_local_file(window, qtbot, srec, monkeypatch):
     fw = srec()
     monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *a, **k: (str(fw), ""))
     monkeypatch.setattr(page, "_confirm", lambda *a: True)
-    monkeypatch.setattr(QMessageBox, "information", lambda *a, **k: None)
+    monkeypatch.setattr("firmware_manager.ui.board_page.notify", lambda *a, **k: None)
     page._flash_local()
     qtbot.waitUntil(lambda: page.run is None, timeout=20000)
     cur = window.state.history.current("vcu")
@@ -114,6 +114,28 @@ def test_board_dialog_slot_picker(window):
 
     dlg = BoardDialog(None, list(window.state.boards), window)
     assert dlg.slot.currentData() == 2  # first free slot
-    assert "used by VCU" in dlg.slot.itemText(0)
+    assert "VCU" in dlg.slot.itemText(0)
+    assert not dlg.slot.model().item(0).isEnabled()  # taken slots can't be picked
+    assert dlg.tx.isHidden()  # custom ids only shown for "Custom ids"
     dlg.slot.setCurrentIndex(dlg.slot.findData(5))
     assert (dlg.tx.value(), dlg.rx.value()) == (0x7EF, 0x7F0)
+
+
+def test_settings_only_show_fields_for_the_link(window):
+    from firmware_manager.ui.dialogs import SettingsDialog
+
+    dlg = SettingsDialog(window.state.settings, window)
+    dlg.show()
+    assert dlg.can_device.isVisible() and not dlg.serial_port.isVisible() and not dlg.net_address.isVisible()
+    assert not dlg.can_custom.isVisible()
+    assert dlg.link.more_btn.text().startswith("More")  # serial / Wi-Fi tucked in a menu
+    dlg.link.set("rs232", emit=True)
+    assert dlg.serial_port.isVisible() and not dlg.can_device.isVisible()
+    assert dlg.link.more_btn.text().startswith("Serial") and dlg.link.more_btn.isChecked()
+    dlg.link.set("usb", emit=True)
+    assert dlg.usb_note.isVisible() and not dlg.serial_port.isVisible()
+    dlg.link.set("can", emit=True)
+    dlg.can_device.setCurrentIndex(dlg.can_device.findData("__other__"))
+    assert dlg.can_custom.isVisible()
+    dlg.can_custom.setText("socketcan_x")
+    assert dlg.apply().can_device == "socketcan_x"
