@@ -51,6 +51,7 @@ class Palette:
     carbon_alpha: float
     shadow: int        # card drop-shadow alpha
     logo: str          # stag colour
+    window_edge: str = "#3a3f48"   # thin edge round the window when it isn't maximised
 
 
 DARK = Palette(
@@ -72,7 +73,7 @@ LIGHT = Palette(
     chip_na_bg="#eef1f5", chip_na_fg="#6a7a90", chip_bad_bg="#ffecea",
     safety_bg="#fff1f0", safety_line="#f5b5b0", safety_fg="#b3261e",
     toggle="#e2e7ee", toggle_on="#ffffff",
-    carbon=("#eef1f5", "#e6eaf0", "#f8f9fb"), carbon_alpha=1.0, shadow=22, logo="#111317",
+    carbon=("#eef1f5", "#e6eaf0", "#f8f9fb"), carbon_alpha=1.0, window_edge="#b9c0ca", shadow=22, logo="#111317",
 )
 
 PALETTES = {"dark": DARK, "light": LIGHT}
@@ -124,12 +125,22 @@ def carbon_tile() -> QPixmap:
     return pm
 
 
+_band_cache: dict[tuple, QImage] = {}
+
+
 def paint_carbon_band(p: QPainter, rect: QRectF, start: float, mid1: float, mid2: float,
                       end: float) -> None:
     """Carbon twill across `rect`, faded in and out horizontally (fractions of the width)."""
     if P.carbon_alpha <= 0:
         return
     w, h = max(1, int(rect.width())), max(1, int(rect.height()))
+    key = (P.name, w, h, start, mid1, mid2, end)
+    img = _band_cache.get(key)
+    if img is not None:   # built once per size: rebuilding it on every repaint made resizing slow
+        p.drawImage(rect.topLeft(), img)
+        return
+    if len(_band_cache) > 8:
+        _band_cache.clear()
     img = QImage(w * 2, h * 2, QImage.Format_ARGB32_Premultiplied)
     img.setDevicePixelRatio(2)
     img.fill(Qt.transparent)
@@ -141,6 +152,7 @@ def paint_carbon_band(p: QPainter, rect: QRectF, start: float, mid1: float, mid2
         mask.setColorAt(pos, QColor(0, 0, 0, int(255 * a * P.carbon_alpha)))
     q.fillRect(QRectF(0, 0, w, h), mask)
     q.end()
+    _band_cache[key] = img
     p.drawImage(rect.topLeft(), img)
 
 

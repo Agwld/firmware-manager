@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from PySide6.QtCore import QPointF, QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPen, QRadialGradient
+from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPen, QPixmap, QRadialGradient
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QWidget
 
 from . import theme
@@ -17,9 +17,31 @@ FOOTER_BAND = (0.38, 0.58, 0.70, 0.82)
 class Background(QWidget):
     """Window background. Dark mode gets a very faint blue glow from the top left."""
 
-    def paintEvent(self, _e):
+    def paintEvent(self, e):
         P = theme.P
+        key = (P.name, self.width(), self.height(), self.devicePixelRatioF())
+        if getattr(self, "_key", None) != key:   # drawn once per size and mode, then reused
+            self._key = key
+            dpr = self.devicePixelRatioF()
+            self._pm = QPixmap(max(1, round(self.width() * dpr)), max(1, round(self.height() * dpr)))
+            self._pm.setDevicePixelRatio(dpr)
+            q = QPainter(self._pm)
+            self._paint_bg(q)
+            q.end()
         p = QPainter(self)
+        p.drawPixmap(QRectF(e.rect()), self._pm, QRectF(e.rect().x() * self._pm.devicePixelRatio(),
+                                                 e.rect().y() * self._pm.devicePixelRatio(),
+                                                 e.rect().width() * self._pm.devicePixelRatio(),
+                                                 e.rect().height() * self._pm.devicePixelRatio()))
+        win = self.window()
+        if self is win.centralWidget() and not (win.isMaximized() or win.isFullScreen()):
+            # windowed: a thin edge so it's clear where the window ends (Windows draws none for us)
+            p.setPen(QPen(theme.qcolor(theme.P.window_edge), 1))
+            p.drawRect(self.rect().adjusted(0, 0, -1, -1))
+        p.end()
+
+    def _paint_bg(self, p: QPainter) -> None:
+        P = theme.P
         r = QRectF(self.rect())
         g = QLinearGradient(r.topLeft(), r.bottomLeft())
         g.setColorAt(0, QColor(P.bg))
@@ -33,7 +55,6 @@ class Background(QWidget):
             c2.setAlpha(0)
             glow.setColorAt(0.7, c2)
             p.fillRect(r, glow)
-        p.end()
 
 
 class CarbonBar(QWidget):

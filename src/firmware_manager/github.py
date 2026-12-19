@@ -39,7 +39,7 @@ class Release:
     assets: list[Asset] = field(default_factory=list)
     commit: str = ""   # sha the tag points at (filled from the tags API), for matching local builds
     kind: str = "release"            # "release" (a GitHub release) or "build" (a CI build of a commit)
-    date_name: str = ""              # "19/12/26-2": the 2nd CI build that day (display only, never a file name)
+    date_name: str = ""              # "19/12/26-2": the 2nd CI build that day (not shown; kept for old packages)
     message: str = ""                # commit message (first line)
     author: str = ""
     branch: str = ""
@@ -47,7 +47,7 @@ class Release:
 
     @property
     def tooltip(self) -> str:
-        bits = [x for x in (self.commit[:7], self.message) if x]
+        bits = [x for x in (self.commit[:7] if self.commit[:7] != self.tag else "", self.message) if x]
         who = " · ".join(x for x in (self.author, self.branch) if x)
         return "  ".join(bits) + (f"\n{who}" if who else "")
 
@@ -242,8 +242,8 @@ def _london(dt: datetime) -> datetime:
 
 
 def parse_builds(runs: list[dict], artifacts: list[dict], complete: bool = True) -> list[Release]:
-    """One build per commit from successful CI runs, named by date: "19/12/26-2" is the
-    second build of 19 Dec 2026 (UK time), counted in run order so every PC agrees."""
+    """One build per commit from successful CI runs, named by its short commit hash. (Each also
+    keeps a date name, "19/12/26-2" = second build that day, UK time, in run order.)"""
     files: dict[int, list[tuple[str, str, int, int]]] = {}
     for a in artifacts:
         name, run_id = a.get("name", ""), (a.get("workflow_run") or {}).get("id")
@@ -266,19 +266,20 @@ def parse_builds(runs: list[dict], artifacts: list[dict], complete: bool = True)
         head = r.get("head_commit") or {}
         message = (head.get("message") or r.get("display_title") or "").splitlines()[0] if (
             head.get("message") or r.get("display_title")) else ""
-        name = f"{day}-{per_day[day]}"
+        date_name = f"{day}-{per_day[day]}"
+        name = (r.get("head_sha") or "")[:7] or date_name   # untagged builds go by their commit
         repo = (r.get("repository") or {}).get("full_name", "")
         assets = [Asset(f, size, f"{API}/repos/{repo}/actions/artifacts/{aid}/zip", "")
                   for f, _d, aid, size in files.get(r.get("id"), [])]
         builds.append(Release(
             tag=name, name=name, published_at=when, prerelease=False, draft=False, body=message,
             html_url=r.get("html_url", ""), assets=assets, commit=r.get("head_sha", ""), kind="build",
-            date_name=name, message=message, branch=r.get("head_branch", ""),
+            date_name=date_name, message=message, branch=r.get("head_branch", ""),
             author=(head.get("author") or {}).get("name", "") or (r.get("actor") or {}).get("login", ""),
             hashes={f: d for f, d, _a, _s in files.get(r.get("id"), [])},
         ))
     if not complete and builds:   # the oldest day may be cut off by paging: its numbers can't be trusted
-        oldest = builds[0].date_name.split("-")[0]
+        oldest = builds[0].date_name.split("-")[0]   # date names of a cut-off day would be wrong
         builds = [b for b in builds if b.date_name.split("-")[0] != oldest]
     builds.reverse()   # newest first
     return builds

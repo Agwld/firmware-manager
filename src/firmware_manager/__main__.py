@@ -17,7 +17,12 @@ def main(argv: list[str] | None = None) -> int:
     from .ui.main_window import MainWindow
     from .ui.state import AppState
 
+    from PySide6.QtCore import Qt
+    from PySide6.QtGui import QGuiApplication
+    # 2K laptops usually run at 125-175 %: scale exactly rather than rounding, so nothing is resampled
+    QGuiApplication.setHighDpiScaleFactorRoundingPolicy(Qt.HighDpiScaleFactorRoundingPolicy.PassThrough)
     app = QApplication([sys.argv[0], *qt_args])
+    app.setEffectEnabled(Qt.UI_FadeTooltip, True)   # tooltips fade in instead of popping
     app.setApplicationName(APP_NAME)
     app.setStyle("Fusion")
 

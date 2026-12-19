@@ -8,7 +8,7 @@ section that starts collapsed.
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, Signal
+from PySide6.QtCore import QEasingCurve, QPropertyAnimation, Qt, QTimer, Signal
 from PySide6.QtWidgets import (
     QDialog, QFrame, QGridLayout, QHBoxLayout, QLabel, QPushButton, QScrollArea, QSizePolicy, QVBoxLayout,
     QWidget,
@@ -245,9 +245,39 @@ class Sheet(QDialog):
             self.windowHandle().startSystemMove()
         super().mousePressEvent(e)
 
+    def _prepare(self) -> None:
+        """Size and place the sheet before it's on screen, and start it invisible: showing it
+        first and resizing after was the split-second glitchy window."""
+        self.ensurePolished()
+        self.layout().activate()
+        self.adjustSize()
+        par = self.parentWidget().window() if self.parentWidget() else None
+        if par is not None:
+            c = par.geometry().center()
+            self.move(c.x() - self.width() // 2, c.y() - self.height() // 2)
+        self.setWindowOpacity(0.0)
+
+    def exec(self) -> int:
+        self._prepare()
+        return super().exec()
+
+    def show(self) -> None:
+        self._prepare()
+        super().show()
+
     def showEvent(self, e):
         super().showEvent(e)
         self.adjustSize()  # wrapped labels know their real height once the dialog has a width
+        par = self.parentWidget().window() if self.parentWidget() else None
+        if par is not None:
+            c = par.geometry().center()
+            self.move(c.x() - self.width() // 2, c.y() - self.height() // 2)
+        self._fade = QPropertyAnimation(self, b"windowOpacity", self)
+        self._fade.setDuration(140)
+        self._fade.setStartValue(0.0)
+        self._fade.setEndValue(1.0)
+        self._fade.setEasingCurve(QEasingCurve.OutCubic)
+        QTimer.singleShot(0, self._fade.start)
 
     def button(self, text: str, slot=None, primary: bool = False, danger: bool = False,
                left: bool = False) -> QPushButton:

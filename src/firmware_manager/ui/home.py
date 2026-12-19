@@ -6,11 +6,11 @@ from __future__ import annotations
 import zlib
 from datetime import datetime, timezone
 
-from PySide6.QtCore import QByteArray, QEasingCurve, QPropertyAnimation, QRectF, Qt, Signal
+from PySide6.QtCore import QByteArray, QEasingCurve, QPropertyAnimation, QRectF, Qt, QVariantAnimation, Signal
 from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (
-    QFrame, QGraphicsDropShadowEffect, QGridLayout, QHBoxLayout, QLabel, QMenu, QPushButton,
+    QFrame, QGridLayout, QHBoxLayout, QLabel, QMenu, QPushButton,
     QScrollArea, QSizePolicy, QVBoxLayout, QWidget,
 )
 
@@ -82,13 +82,91 @@ def placeholder_svg(variant: int) -> str:
 _svg_cache: dict[int, QSvgRenderer] = {}
 
 
+SHADOW_PAD = 26
+_shadow_cache: dict[tuple, QPixmap] = {}
+
+
+def _mix(a: str, b: str, t: float) -> QColor:
+    ca, cb = theme.qcolor(a), theme.qcolor(b)
+    return QColor.fromRgbF(*(x + (y - x) * t for x, y in zip(ca.getRgbF(), cb.getRgbF())))
+
+
+def card_shadow(w: int, h: int, alpha: int, dpr: float) -> QPixmap:
+    """A soft drop shadow for a w x h card, drawn once and kept."""
+    key = (w, h, alpha, round(dpr, 2))
+    pm = _shadow_cache.get(key)
+    if pm is None:
+        if len(_shadow_cache) > 32:
+            _shadow_cache.clear()
+        W, H = w + 2 * SHADOW_PAD, h + 2 * SHADOW_PAD
+        pm = QPixmap(round(W * dpr), round(H * dpr))
+        pm.fill(Qt.transparent)
+        q = QPainter(pm)
+        q.setRenderHint(QPainter.Antialiasing)
+        q.scale(dpr, dpr)
+        q.setPen(Qt.NoPen)
+        steps = 14
+        for i in range(steps):   # stacked rounded rects, faint at the edge, denser inside
+            inset = SHADOW_PAD * i / steps
+            q.setBrush(QColor(0, 0, 0, max(1, round(alpha * 2.2 / steps * (i + 1) / steps))))
+            q.drawRoundedRect(QRectF(inset, inset, W - 2 * inset, H - 2 * inset), 6 + SHADOW_PAD - inset,
+                              6 + SHADOW_PAD - inset)
+        q.end()
+        pm.setDevicePixelRatio(dpr)
+        _shadow_cache[key] = pm
+    return pm
+
+
+class RailHost(QWidget):
+    """Holds the cards and paints their shadows underneath them."""
+
+    def __init__(self, rail):
+        super().__init__()
+        self.rail = rail
+
+    def paintEvent(self, e):
+        p = QPainter(self)
+        dpr = self.devicePixelRatioF()
+        for c in self.rail.cards:
+            if not c.has_shadow:
+                continue
+            g = c.geometry()
+            alpha = theme.P.shadow + round(25 * c.hv)
+            p.drawPixmap(g.x() - SHADOW_PAD, g.y() - SHADOW_PAD + 8, card_shadow(g.width(), g.height(), alpha, dpr))
+        p.end()
+
+
+_art_cache: dict[tuple, QPixmap] = {}
+
+
 def paint_board_art(p: QPainter, rect: QRectF, board: Board | None) -> None:
+    """The board's picture, rendered once per size and kept (painting it fresh was slow)."""
+    dpr = (p.device().devicePixelRatioF() if p.device() else 1.0) * p.transform().m11()
+    path = board.image_path() if board else None
+    mtime = path.stat().st_mtime if path and path.exists() else 0
+    key = (board.id if board else "", str(path), mtime, round(rect.width()), round(rect.height()), round(dpr, 2))
+    pm = _art_cache.get(key)
+    if pm is None:
+        if len(_art_cache) > 64:
+            _art_cache.clear()
+        pm = QPixmap(max(1, round(rect.width() * dpr)), max(1, round(rect.height() * dpr)))
+        pm.fill(Qt.transparent)
+        q = QPainter(pm)
+        q.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
+        q.scale(dpr, dpr)
+        _paint_board_art(q, QRectF(0, 0, rect.width(), rect.height()), board, dpr)
+        q.end()
+        pm.setDevicePixelRatio(dpr)
+        _art_cache[key] = pm
+    p.drawPixmap(rect.topLeft(), pm)
+
+
+def _paint_board_art(p: QPainter, rect: QRectF, board: Board | None, dpr: float) -> None:
     """The board's own picture (ideally a transparent 3D render), else a stand-in."""
     pix = None
     if board and board.image_path():
         pix = QPixmap(str(board.image_path()))
     if pix and not pix.isNull():
-        dpr = (p.device().devicePixelRatioF() if p.device() else 1.0) * p.transform().m11()  # card zoom too
         target = rect.size() * dpr
         scaled = pix.scaled(int(target.width()), int(target.height()), Qt.KeepAspectRatio,
                             Qt.SmoothTransformation)
@@ -119,11 +197,25 @@ class Card(QWidget):
         self.setFixedSize(CARD_W, CARD_H)
         self.setCursor(Qt.PointingHandCursor)
         self.hover = False
-        self.shadow = QGraphicsDropShadowEffect(self)
-        self.shadow.setOffset(0, 8)
-        self.shadow.setBlurRadius(28)
-        self.setGraphicsEffect(self.shadow)
+        self.hv = 0.0   # hover amount 0..1, animated so the highlight fades in and out
+        self.anim = QVariantAnimation(self, duration=140, startValue=0.0, endValue=1.0)
+        self.anim.setEasingCurve(QEasingCurve.OutCubic)
+        self.anim.valueChanged.connect(self._hover_step)
+        self.has_shadow = True   # painted by the rail underneath (a graphics effect was too slow)
         self.restyle()
+
+    def _hover_step(self, v) -> None:
+        self.hv = float(v)
+        self.update()
+        host = self.parentWidget()
+        if host is not None and self.has_shadow:
+            host.update(self.geometry().adjusted(-SHADOW_PAD, -SHADOW_PAD, SHADOW_PAD, SHADOW_PAD + 8))
+
+    def _animate(self, to: float) -> None:
+        self.anim.stop()
+        self.anim.setStartValue(self.hv)
+        self.anim.setEndValue(to)
+        self.anim.start()
 
     def set_scale(self, k: float) -> None:
         self.k = k
@@ -138,17 +230,16 @@ class Card(QWidget):
         return p
 
     def restyle(self) -> None:
-        self.shadow.setColor(QColor(0, 0, 0, theme.P.shadow + (25 if self.hover else 0)))
         self.update()
 
     def enterEvent(self, e):
         self.hover = True
-        self.restyle()
+        self._animate(1.0)
         super().enterEvent(e)
 
     def leaveEvent(self, e):
         self.hover = False
-        self.restyle()
+        self._animate(0.0)
         super().leaveEvent(e)
 
     def _frame(self, p: QPainter) -> QRectF:
@@ -156,8 +247,8 @@ class Card(QWidget):
         r = QRectF(0, 0, CARD_W, CARD_H).adjusted(0.5, 0.5, -0.5, -0.5)
         path = QPainterPath()
         path.addRoundedRect(r, 6, 6)
-        p.fillPath(path, QColor(P.hover if self.hover else P.card))
-        p.setPen(QPen(QColor(theme.accent_text() if self.hover else P.card_line), 1))
+        p.fillPath(path, _mix(P.card, P.hover, self.hv))
+        p.setPen(QPen(_mix(P.card_line, theme.accent_text(), self.hv), 1))
         p.drawPath(path)
         return r
 
@@ -184,6 +275,9 @@ class BoardCard(Card):
         if wanted:
             lines.append(f"{self.state.suites.active.name} {terms.set_}: {wanted}" + ("" if ok else " (doesn't match)"))
         self.setToolTip("\n".join(x for x in lines if x))
+        # worked out here, not in paintEvent: each needs database lookups, and hover repaints often
+        self._version = self.state.version_on_car(b.id) or "—"
+        self._chip = self.chip()
         self.update()
 
     def chip(self) -> tuple[str, str]:
@@ -244,10 +338,10 @@ class BoardCard(Card):
         f.setWeight(QFont.Medium)
         p.setFont(f)
         p.setPen(QColor(P.fg))
-        version = self.state.version_on_car(self.board.id) or "—"
+        version = getattr(self, "_version", None) or "—"
         if version.startswith("local:"):   # the chip says what it is; show the base commit
             version = version[len("local:"):].replace("+modified", "").replace("unknown", "—")
-        text, key = self.chip()
+        text, key = getattr(self, "_chip", None) or self.chip()
         cf = QFont(f)
         cf.setPointSizeF(9)
         cf.setWeight(QFont.DemiBold)
@@ -275,7 +369,7 @@ class BoardCard(Card):
 class AddCard(Card):
     def __init__(self):
         super().__init__()
-        self.setGraphicsEffect(None)
+        self.has_shadow = False
         self.setToolTip("Add a board")
 
     def restyle(self) -> None:
@@ -285,7 +379,7 @@ class AddCard(Card):
         P = theme.P
         p = self._painter()
         r = QRectF(0, 0, CARD_W, CARD_H).adjusted(1, 1, -1, -1)
-        pen = QPen(QColor(theme.accent_text() if self.hover else P.line), 1.5, Qt.DashLine)
+        pen = QPen(_mix(P.line, theme.accent_text(), self.hv), 1.5, Qt.DashLine)
         pen.setDashPattern([4, 3])
         p.setPen(pen)
         p.setBrush(Qt.NoBrush)
@@ -301,7 +395,7 @@ class AddCard(Card):
         p.drawText(QRectF(c.x() - 22, c.y() - 40, 44, 44), Qt.AlignCenter, "+")
         f.setPointSizeF(10)
         p.setFont(f)
-        p.setPen(QColor(P.fg if self.hover else P.muted))
+        p.setPen(_mix(P.muted, P.fg, self.hv))
         p.drawText(QRectF(r.x(), c.y() + 12, r.width(), 22), Qt.AlignCenter, "Add board")
         p.end()
 
@@ -347,7 +441,7 @@ class Rail(QScrollArea):
         self.setFixedHeight(CARD_H + 40)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.cards: list[Card] = []
-        self.host = QWidget()
+        self.host = RailHost(self)
         self.host.setAttribute(Qt.WA_TranslucentBackground)
         self.setWidget(self.host)
         self.viewport().setAutoFillBackground(False)
@@ -754,12 +848,13 @@ class HomePage(QWidget):
         win = self.window()
         k = ui_scale(win.width(), win.height())
         self.rail.set_scale(k)
-        if abs(k - getattr(self, "_k", 1.0)) >= 0.05:  # text grows with the cards
-            self._k = k
-            self.setStyleSheet(
-                f"QWidget {{ font-size: {10 * k:.1f}pt; }} QLabel#h1 {{ font-size: {17 * k:.1f}pt; }}"
-                f" QLabel#panelTitle {{ font-size: {10.5 * k:.1f}pt; }} QLabel#big {{ font-size: {14 * k:.1f}pt; }}"
-                f" QPushButton#link {{ font-size: {10 * k:.1f}pt; }}")
+        if abs(k - getattr(self, "_k", 1.0)) >= 0.05:  # text grows with the cards, once resizing pauses
+            self._pending_k = k
+            if not hasattr(self, "_restyle_timer"):
+                from PySide6.QtCore import QTimer
+                self._restyle_timer = QTimer(self, singleShot=True, interval=150)
+                self._restyle_timer.timeout.connect(self._apply_text_scale)
+            self._restyle_timer.start()
         side = round(MIN_SIDE * k)
         self.head.setContentsMargins(side, 0, side, 0)
         self.panels.layout().setContentsMargins(side, 0, side, 0)
@@ -768,6 +863,13 @@ class HomePage(QWidget):
         if rows != self.recent.ROWS:
             self.recent.ROWS = rows
             self.recent.refresh()
+
+    def _apply_text_scale(self) -> None:
+        k = self._k = self._pending_k
+        self.setStyleSheet(
+            f"QWidget {{ font-size: {10 * k:.1f}pt; }} QLabel#h1 {{ font-size: {17 * k:.1f}pt; }}"
+            f" QLabel#panelTitle {{ font-size: {10.5 * k:.1f}pt; }} QLabel#big {{ font-size: {14 * k:.1f}pt; }}"
+            f" QPushButton#link {{ font-size: {10 * k:.1f}pt; }}")
 
     def restyle(self) -> None:
         for c in self.rail.cards:

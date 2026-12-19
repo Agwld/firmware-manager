@@ -136,6 +136,11 @@ class MainWindow(QMainWindow):
         self.page.restyle()
         self.centralWidget().update()
 
+    def changeEvent(self, e):
+        super().changeEvent(e)
+        if e.type() == e.Type.WindowStateChange and self.centralWidget():
+            self.centralWidget().update()   # the window edge shows only when not maximised
+
     def _nav(self, key: str) -> None:
         {"packages": self.open_packages, "libraries": self.open_libraries, "history": self.open_history,
          "settings": self.open_settings}[key]()

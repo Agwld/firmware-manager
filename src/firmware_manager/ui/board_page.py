@@ -30,12 +30,12 @@ def _label_of(pairs, key):
 
 
 def _when_col(r) -> str:
-    """Date for a release; for a date-named build the name already has the date, so who and when."""
+    """Date for a release; date, time and who pushed it for a build."""
     if not r.published_at:
         return ""
     t = r.published_at.astimezone()
     if r.kind == "build":
-        return " · ".join(x for x in (t.strftime("%H:%M"), r.author) if x)
+        return " · ".join(x for x in (t.strftime("%d %b %H:%M"), r.author) if x)
     return t.strftime("%d %b %Y")
 
 
@@ -618,7 +618,7 @@ class BoardPage(QWidget):
         r, b = self._selected_release(), self.board
         if not r or r.kind != "build" or not b:
             return
-        sheet = Sheet(f"Tag {r.date_name} as a release", parent=self, width=480)
+        sheet = Sheet(f"Tag {r.tag} as a release", parent=self, width=480)
         box = Section()
         name = box.row("name", "Name", QLineEdit())
         name.setPlaceholderText("v2.1")
@@ -635,7 +635,7 @@ class BoardPage(QWidget):
             return gh.create_release(b.repo, r, tag, files)
 
         def done(_rel):
-            self.state.message.emit(f"{r.date_name} is now {tag}")
+            self.state.message.emit(f"{r.tag} is now {tag}")
             self.state.refresh_releases(b.id)
 
         self.tag_btn.setEnabled(False)

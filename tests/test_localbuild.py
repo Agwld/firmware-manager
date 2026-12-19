@@ -63,7 +63,7 @@ def test_elf_load_segments():
 
 
 # --- CI builds ------------------------------------------------------------------
-def test_builds_named_by_uk_date_in_run_order():
+def test_builds_named_by_commit_with_uk_date_order():
     def run(n, sha, when, ok="success"):
         return {"id": n, "run_number": n, "head_sha": sha, "conclusion": ok, "created_at": when,
                 "head_branch": "main", "head_commit": {"message": f"msg {n}\n\nbody", "author": {"name": "Sam"}},
@@ -73,18 +73,19 @@ def test_builds_named_by_uk_date_in_run_order():
             run(5, "b" * 40, "2026-12-19T12:00:00Z")]   # rebuild of the same commit: not a new build
     arts = [{"id": 9, "name": "VCU.srec--" + "f" * 64, "workflow_run": {"id": 4}, "size_in_bytes": 10}]
     builds = parse_builds(runs, arts)
-    assert [b.tag for b in builds] == ["19/12/26-2", "19/12/26-1", "18/12/26-1"]
+    assert [b.tag for b in builds] == ["ddddddd", "bbbbbbb", "aaaaaaa"]
+    assert [b.date_name for b in builds] == ["19/12/26-2", "19/12/26-1", "18/12/26-1"]
     newest = builds[0]
     assert newest.kind == "build" and newest.message == "msg 4" and newest.author == "Sam"
     assert newest.hashes == {"VCU.srec": "f" * 64}
     assert newest.assets[0].download_url.endswith("/repos/sufst/vcu/actions/artifacts/9/zip")
-    assert "dddddd" in newest.tooltip and "msg 4" in newest.tooltip
+    assert "msg 4" in newest.tooltip and "Sam" in newest.tooltip
 
 
 def test_winter_time_and_paging_cut():
     runs = [{"id": i, "run_number": i, "head_sha": str(i) * 40, "conclusion": "success",
              "created_at": t} for i, t in ((1, "2026-12-17T10:00:00Z"), (2, "2026-12-18T10:00:00Z"))]
-    assert [b.tag for b in parse_builds(runs, [], complete=False)] == ["18/12/26-1"]
+    assert [b.date_name for b in parse_builds(runs, [], complete=False)] == ["18/12/26-1"]
 
 
 def test_tag_replaces_date_name():
