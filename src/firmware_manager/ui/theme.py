@@ -15,8 +15,9 @@ from PySide6.QtGui import QColor, QImage, QLinearGradient, QPainter, QPixmap
 
 FONT = "'Segoe UI Variable Text', 'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif"
 
-ACCENT = "#2a56c6"       # SUFST blue
-ACCENT_DEEP = "#1565c0"
+ACCENT = "#1a0e9c"       # SUFST blue (fills)
+ACCENT_DEEP = "#140b7a"
+ACCENT_LIGHT = "#9d95f5"  # same hue, readable as text/outline on dark backgrounds
 GOOD = "#34c759"
 BAD = "#ff5a52"
 
@@ -53,7 +54,7 @@ class Palette:
 
 
 DARK = Palette(
-    name="dark", dark=True, bg="#0f1115", bg2="#0b0c0f", glow="rgba(47,127,240,0.07)",
+    name="dark", dark=True, bg="#0f1115", bg2="#0b0c0f", glow="rgba(60,45,220,0.10)",
     fg="#f4f6f9", muted="#8b94a3", card="#181b20", card_line="#23272e", bar="#14171b",
     line="#23272e", hover="#1f2329", field="#1b1f25",
     chip_ok_bg="rgba(52,199,89,0.13)", chip_ok_fg="#5fd37f",
@@ -189,7 +190,7 @@ QPushButton {{
 QPushButton:hover {{ background: {P.hover}; }}
 QPushButton:disabled {{ color: {P.muted}; }}
 QPushButton#primary {{ background: {ACCENT}; color: #ffffff; border: none; }}
-QPushButton#primary:hover {{ background: #3566d6; }}
+QPushButton#primary:hover {{ background: #2a1cb8; }}
 QPushButton#primary:disabled {{ background: {P.chip_na_bg}; color: {P.muted}; }}
 QPushButton#link {{ border: none; padding: 4px 6px; color: {P.muted}; font-weight: 500; }}
 QPushButton#link:hover {{ color: {P.fg}; background: transparent; }}
@@ -198,7 +199,7 @@ QPushButton#nav:hover {{ color: {P.fg}; background: transparent; }}
 QPushButton#arrow {{ border: 1px solid {P.line}; background: {P.card}; border-radius: 4px;
     padding: 0; min-width: 28px; max-width: 28px; min-height: 28px; max-height: 28px; font-size: 12pt; }}
 QPushButton#arrow:disabled {{ color: {P.line}; }}
-QPushButton#tabOn {{ border: none; border-radius: 0; border-bottom: 2px solid {ACCENT}; padding: 6px 2px;
+QPushButton#tabOn {{ border: none; border-radius: 0; border-bottom: 2px solid {accent_text()}; padding: 6px 2px;
     margin-right: 22px; color: {P.fg}; }}
 QPushButton#tabOff {{ border: none; border-radius: 0; border-bottom: 2px solid transparent; padding: 6px 2px;
     margin-right: 22px; color: {P.muted}; }}
@@ -211,7 +212,7 @@ QLineEdit, QComboBox, QSpinBox, QPlainTextEdit, QTextBrowser, QListWidget {{
     background: {P.field}; border: 1px solid {P.line}; border-radius: 4px; padding: 6px 9px;
     selection-background-color: {ACCENT}; selection-color: #ffffff; min-height: 18px;
 }}
-QLineEdit:focus, QComboBox:focus, QSpinBox:focus {{ border-color: {ACCENT}; }}
+QLineEdit:focus, QComboBox:focus, QSpinBox:focus {{ border-color: {accent_text()}; }}
 QLineEdit:disabled, QComboBox:disabled, QSpinBox:disabled {{ color: {P.muted}; }}
 QComboBox {{ padding-right: 26px; }}
 QComboBox::drop-down {{ border: none; width: 26px; subcontrol-origin: padding; subcontrol-position: center right; }}
@@ -232,15 +233,15 @@ QPushButton#sheetClose:hover {{ background: {P.hover}; color: {P.fg}; }}
 QLabel#sheetTitle {{ font-size: 15pt; font-weight: 650; }}
 QPushButton#seg {{ border: 1px solid {P.line}; border-radius: 3px; padding: 4px 14px; color: {P.muted};
     background: {P.card}; font-weight: 500; }}
-QPushButton#seg:checked {{ border-color: {ACCENT}; color: {P.fg}; background: {'rgba(70,120,240,0.18)' if P.dark else '#e3eaf9'}; font-weight: 600; }}
+QPushButton#seg:checked {{ border-color: {accent_text()}; color: {P.fg}; background: {accent_tint()}; font-weight: 600; }}
 QPushButton#danger {{ background: {BAD}; color: #ffffff; border: none; }}
 QPushButton#dangerLink {{ border: none; color: {BAD}; padding: 7px 4px; font-weight: 500; }}
 QPushButton#dangerLink:hover {{ background: transparent; text-decoration: underline; }}
 QPushButton#rowLink {{ border: none; padding: 2px 6px; color: {P.muted}; font-weight: 500; }}
-QPushButton#rowLink:hover {{ color: {ACCENT}; background: transparent; }}
+QPushButton#rowLink:hover {{ color: {accent_text()}; background: transparent; }}
 QLabel#info {{ border: 1px solid {P.muted}; border-radius: 8px; color: {P.muted}; font-size: 8pt;
     font-weight: 700; font-family: Georgia, serif; font-style: italic; background: transparent; }}
-QLabel#info:hover {{ border-color: {ACCENT}; color: {ACCENT}; }}
+QLabel#info:hover {{ border-color: {accent_text()}; color: {accent_text()}; }}
 QFrame#safety {{ background: {P.safety_bg}; border: 1px solid {P.safety_line}; border-radius: 4px; }}
 QFrame#safety QLabel {{ background: transparent; }}
 QLabel#safetyTitle {{ color: {P.safety_fg}; font-weight: 700; }}
@@ -275,7 +276,7 @@ def apply(app, mode: str) -> None:
     pal = app.palette()
     for role, c in ((QPalette.Window, P.bg), (QPalette.Base, P.field), (QPalette.Text, P.fg),
                     (QPalette.WindowText, P.fg), (QPalette.Button, P.card), (QPalette.ButtonText, P.fg),
-                    (QPalette.Link, ACCENT), (QPalette.Highlight, ACCENT)):
+                    (QPalette.Link, accent_text()), (QPalette.Highlight, ACCENT)):
         pal.setColor(role, QColor(c))
     app.setPalette(pal)
     app.setStyleSheet(stylesheet())
@@ -287,10 +288,20 @@ def apply_palette(app) -> None:  # kept for older callers
     apply(app, P.name)
 
 
+def accent_text() -> str:
+    """The accent for text and outlines: the brand blue, lightened on dark backgrounds."""
+    return ACCENT_LIGHT if P.dark else ACCENT
+
+
+def accent_tint() -> str:
+    """Faint background in the accent hue, for selected pills and chips."""
+    return "rgba(110,100,240,0.20)" if P.dark else "#e7e5f8"
+
+
 def chip_colors(state_value: str) -> tuple[str, str]:
     """(background, text) for a status chip."""
     if state_value == "update":  # tinted, not filled, so it doesn't read as a button
-        return ("rgba(70,120,240,0.18)", "#8fb0ff") if P.dark else ("#e3eaf9", "#2a56c6")
+        return accent_tint(), accent_text()
     if state_value == "ok":
         return P.chip_ok_bg, P.chip_ok_fg
     if state_value == "failed":

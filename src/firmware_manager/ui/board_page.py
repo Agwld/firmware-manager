@@ -383,7 +383,7 @@ class BoardPage(QWidget):
             items[0].setFont(f)
             for it in items[1:]:
                 it.setForeground(QColor(theme.P.muted))
-            items[3].setForeground(QColor(theme.ACCENT))
+            items[3].setForeground(QColor(theme.accent_text()))
             tip = (r.body or "No release notes.") + "\n\nFiles: " + (", ".join(a.name for a in r.assets) or "none")
             for it in items:
                 it.setToolTip(tip)

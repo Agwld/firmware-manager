@@ -48,13 +48,13 @@ def when(dt: datetime) -> str:
 # ------------------------------------------------------------------ board art
 def placeholder_svg(variant: int) -> str:
     """Stand-in for a board render: an isometric PCB on a transparent background."""
-    mask, edge, trace = "#1d2a3d", "#0d1520", "#4f9cff"
+    mask, edge, trace = "#1d2a3d", "#0d1520", "#7468ea"
     comps = (
         '<polygon points="120,62 150,77 120,92 90,77" fill="#111"/><polygon points="90,77 120,92 120,97 90,82" '
         'fill="#000"/><polygon points="120,92 150,77 150,82 120,97" fill="#222"/><polygon points="60,70 75,77 '
         '60,84 45,77" fill="#c9cdd3"/><polygon points="170,92 190,102 178,108 158,98" fill="#e8e8e8"/>',
         '<polygon points="80,55 150,90 128,101 58,66" fill="#0a0f18"/><polygon points="84,58 146,89 128,98 '
-        '66,67" fill="#1d3b66"/><polygon points="160,105 172,111 162,116 150,110" fill="#111"/>',
+        '66,67" fill="#2a2080"/><polygon points="160,105 172,111 162,116 150,110" fill="#111"/>',
         '<polygon points="110,66 132,77 110,88 88,77" fill="#111"/><polygon points="88,77 110,88 110,92 88,81" '
         'fill="#000"/><polygon points="150,86 175,98 160,106 135,94" fill="#d9d9d9"/><polygon points="60,74 '
         '70,79 60,84 50,79" fill="#b38b2d"/>',
@@ -157,7 +157,7 @@ class Card(QWidget):
         path = QPainterPath()
         path.addRoundedRect(r, 6, 6)
         p.fillPath(path, QColor(P.hover if self.hover else P.card))
-        p.setPen(QPen(QColor(theme.ACCENT if self.hover else P.card_line), 1))
+        p.setPen(QPen(QColor(theme.accent_text() if self.hover else P.card_line), 1))
         p.drawPath(path)
         return r
 
@@ -283,7 +283,7 @@ class AddCard(Card):
         P = theme.P
         p = self._painter()
         r = QRectF(0, 0, CARD_W, CARD_H).adjusted(1, 1, -1, -1)
-        pen = QPen(QColor(theme.ACCENT if self.hover else P.line), 1.5, Qt.DashLine)
+        pen = QPen(QColor(theme.accent_text() if self.hover else P.line), 1.5, Qt.DashLine)
         pen.setDashPattern([4, 3])
         p.setPen(pen)
         p.setBrush(Qt.NoBrush)
