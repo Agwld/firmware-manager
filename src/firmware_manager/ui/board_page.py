@@ -148,10 +148,10 @@ class BoardPage(QWidget):
         self.tag_btn.setToolTip("Give this build a name like v2.1 and publish it as a release on GitHub")
         self.tag_btn.clicked.connect(self._tag_selected)
         buttons.addWidget(self.tag_btn)
-        self.cancel_btn = QPushButton("Cancel")
-        self.cancel_btn.clicked.connect(self._cancel)
-        self.cancel_btn.hide()
-        buttons.addWidget(self.cancel_btn)
+        for w in (self.tag_btn,):   # keep its space when hidden, so the row never shifts
+            sp = w.sizePolicy()
+            sp.setRetainSizeWhenHidden(True)
+            w.setSizePolicy(sp)
         buttons.addStretch()
         info.addLayout(buttons)
         info.addSpacing(10)
@@ -183,6 +183,9 @@ class BoardPage(QWidget):
         self.progress.setTextVisible(False)
         self.progress.setFixedHeight(4)
         fb.addWidget(self.progress)
+        sp = self.flash_box.sizePolicy()
+        sp.setRetainSizeWhenHidden(True)   # its space is kept, so starting a flash moves nothing
+        self.flash_box.setSizePolicy(sp)
         self.flash_box.hide()
         info.addWidget(self.flash_box)
         hero.addLayout(info, 1)
@@ -377,7 +380,7 @@ class BoardPage(QWidget):
 
     def _fill_releases(self) -> None:
         b = self.board
-        releases = self.state.releases.get(b.id) or []
+        releases = self.state.visible_releases(b.id)
         cur = self.state.current(b.id)
         wanted, _ = self.state.suite_match(b.id)
         latest = latest_release(releases)
@@ -487,8 +490,9 @@ class BoardPage(QWidget):
         b = self.board
         cur = self.state.current(b.id) if b else None
         self.flash_btn.setEnabled(not busy and bool(r and b and r.pick_asset(b.asset)))
-        if busy:
-            self.flash_btn.setText("Flashing…")
+        if busy:   # the same button stops it, so nothing else on the page changes
+            self.flash_btn.setEnabled(True)
+            self.flash_btn.setText("Cancel")
         elif r and cur and cur.tag == r.tag:
             self.flash_btn.setText(f"Reflash {r.tag}")
         elif r:
@@ -501,8 +505,6 @@ class BoardPage(QWidget):
         self.tag_btn.setToolTip("Give this build a name like v2.1 and publish it as a release on GitHub"
                                 if self.state.settings.github_token else "Sign in to GitHub in Settings first")
         self.refresh_btn.setEnabled(not busy)
-        self.cancel_btn.setVisible(busy)
-        self.local_btn.setVisible(not busy)
 
     def _open_code(self) -> None:
         from .devenv_sheet import open_dev_environment
@@ -557,6 +559,9 @@ class BoardPage(QWidget):
         return False
 
     def _flash_selected(self) -> None:
+        if self.run:
+            self._cancel()
+            return
         r = self._selected_release()
         b = self.board
         if not r or not b or self.run or not self._link_ok():

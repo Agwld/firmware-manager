@@ -168,7 +168,7 @@ class SettingsDialog(Sheet):
         self.add(team)
 
         rel = Section()
-        self.prerelease = QCheckBox("Show pre-releases")
+        self.prerelease = QCheckBox("Show untagged builds and pre-releases")
         self.prerelease.setChecked(settings.include_prereleases)
         rel.full(self.prerelease)
         self.add(rel)
@@ -191,6 +191,34 @@ class SettingsDialog(Sheet):
         self.button("Save", self.accept, primary=True)
         self._show_account()
         self._refresh()
+        self._settle()
+
+    def _settle(self) -> None:
+        """Size for the tallest link choice, so switching links doesn't resize the window."""
+        link, ota, dev = self.link.value, self.ota_kind.value, self.can_device.currentIndex()
+        other = self.can_device.findData(OTHER)
+
+        def put(t, kind=None, other_dev=False):
+            def f():
+                self.link.value = t
+                if kind:
+                    self.ota_kind.value = kind
+                if other_dev and other >= 0:
+                    self.can_device.blockSignals(True)
+                    self.can_device.setCurrentIndex(other)
+                    self.can_device.blockSignals(False)
+                self._refresh()
+            return f
+
+        def restore():
+            self.can_device.blockSignals(True)
+            self.can_device.setCurrentIndex(dev)
+            self.can_device.blockSignals(False)
+            self.link.value, self.ota_kind.value = link, ota
+            self._refresh()
+
+        self.settle([put("can"), put("can", other_dev=True), put("usb"), put("rs232"), put("net", "wifi"),
+                     put("net", "cellular"), restore])
 
     DEV_TAPS = 20
 
@@ -265,7 +293,6 @@ class SettingsDialog(Sheet):
                          ("bitrate", t == "can")):
             sec.show_row(key, vis)
         self.usb_note.setVisible(t == "usb")
-        self.adjustSize()
 
     def _device_name(self) -> str:
         d = self.can_device.currentData()
@@ -523,6 +550,9 @@ class BoardDialog(Sheet):
         self.button("Save" if board else "Add board", self._save, primary=True)
         self._set_image(self.image)
         self._slot_changed()
+        # room for the custom ID rows, so picking "Custom" doesn't resize the window
+        self.settle([lambda: [self.flash_section.show_row(k, True) for k in ("tx", "rx", "ext")],
+                     self._slot_changed])
 
     @staticmethod
     def _suggest_new(others: list[Board]) -> Board:
@@ -544,7 +574,6 @@ class BoardDialog(Sheet):
             self.tx.setValue(tx)
             self.rx.setValue(rx)
             self.ext.setChecked(False)
-        self.adjustSize()
 
     def _set_image(self, name: str) -> None:
         self.image = name
@@ -659,7 +688,7 @@ class SuitesDialog(Sheet):
         for i, s in enumerate(suites):
             active = s.id == self.state.suites.active_id
             part = [b for b in self.state.boards if s.wanted(b.id)]
-            ok = [b for b in part if (cur := self.state.history.current(b.id)) and cur.tag == s.wanted(b.id)]
+            ok = [b for b in part if self.state.runs(b.id, s.wanted(b.id))]
             info = QWidget()
             v = QVBoxLayout(info)
             v.setContentsMargins(0, 8 if i else 0, 0, 0)
@@ -717,8 +746,8 @@ class SuitesDialog(Sheet):
     def _snapshot(self) -> None:
         versions = {}
         for b in self.state.boards:
-            cur = self.state.history.current(b.id)
-            versions[b.id] = cur.tag if cur else IGNORE
+            cur = self.state.current(b.id)   # resolved name (tag or commit), not a stale one
+            versions[b.id] = cur.tag if cur and not cur.tag.startswith("local:") else IGNORE
         self._open_editor(Suite(id="", name="", versions=versions))
 
 

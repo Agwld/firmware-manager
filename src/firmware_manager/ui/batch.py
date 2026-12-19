@@ -30,8 +30,8 @@ class BatchFlashDialog(Sheet):
             b = state.board(bid)
             if not b or not self.suite:
                 continue
-            want = self.suite.wanted(bid)
-            rel = next((r for r in state.releases.get(bid) or [] if r.tag == want), None)
+            rel = state.find_release(bid, self.suite.wanted(bid))   # by tag, or by commit once tagged
+            want = rel.tag if rel else self.suite.wanted(bid)
             asset = rel.pick_asset(b.asset) if rel else None
             name = QLabel(f"<b>{b.name}</b>")
             change = QLabel(f"{state.version_on_car(bid) or 'No record'}  →  {want}")
@@ -62,6 +62,9 @@ class BatchFlashDialog(Sheet):
         grid.setColumnStretch(1, 1)
         self.add(box)
         self.safety = self.add(SafetyBox(width=580 - 56))
+        sp = self.safety.sizePolicy()
+        sp.setRetainSizeWhenHidden(True)
+        self.safety.setSizePolicy(sp)
 
         self.log = QPlainTextEdit()
         self.log.setReadOnly(True)
@@ -83,8 +86,7 @@ class BatchFlashDialog(Sheet):
         self.adjustSize()
 
     def _start(self) -> None:
-        self.safety.hide()  # the warning is for before you start
-        self.adjustSize()
+        self.safety.hide()  # the warning is for before you start (its space is kept: nothing jumps)
         self.go_btn.setEnabled(False)
         self.close_btn.setText("Stop")
         self._next()

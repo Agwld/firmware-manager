@@ -68,6 +68,14 @@ class Section(QFrame):
         self.grid.addWidget(widget, self.grid.rowCount(), 0, 1, 2)
         return widget
 
+    def reserve(self, height: int) -> None:
+        """Keep this card at least `height` tall, rows at the top, so showing or hiding rows
+        doesn't move anything below it."""
+        if not getattr(self, "_stretched", False):
+            self.outer.addStretch(1)
+            self._stretched = True
+        self.setMinimumHeight(height)
+
     def show_row(self, key: str, visible: bool) -> None:
         lbl, w = self.rows[key]
         lbl.setVisible(visible)
@@ -234,6 +242,7 @@ class Sheet(QDialog):
         self.footer_left = QHBoxLayout()
         self.footer.addLayout(self.footer_left)
         self.footer.addStretch()
+        lay.addStretch(1)   # spare height (see settle) goes here, so the footer never moves
         lay.addLayout(self.footer)
 
     def add(self, w: QWidget) -> QWidget:
@@ -244,6 +253,28 @@ class Sheet(QDialog):
         if e.button() == Qt.LeftButton and self.windowHandle():
             self.windowHandle().startSystemMove()
         super().mousePressEvent(e)
+
+    def settle(self, states: list) -> None:
+        """Make the sheet tall enough for its tallest state, so choosing an option shows or hides
+        rows inside it instead of resizing the window under the mouse. Each state is a callable
+        that puts the sheet in that state; the last one should restore the current state."""
+        tallest, cards = 0, {}
+        for put in states:
+            put()
+            for sec in self.findChildren(Section):
+                sec.layout().invalidate()
+                sec.layout().activate()
+            self.layout().invalidate()
+            self.layout().activate()
+            tallest = max(tallest, self.sizeHint().height())
+            for sec in self.findChildren(Section):   # and each card for its own tallest state
+                if sec.isVisibleTo(self):
+                    cards[sec] = max(cards.get(sec, 0), sec.sizeHint().height())
+        for sec, h in cards.items():
+            sec.layout().activate()
+            if h > sec.sizeHint().height() or sec in getattr(self, "_varies", ()):
+                sec.reserve(h)
+        self.setMinimumHeight(tallest)
 
     def _prepare(self) -> None:
         """Size and place the sheet before it's on screen, and start it invisible: showing it

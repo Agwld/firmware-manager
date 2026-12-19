@@ -29,7 +29,7 @@ class ReleasesJob(QRunnable):
     def run(self) -> None:
         try:
             gh = GitHubClient(self.settings.github_token)
-            rel = gh.list_releases(self.board.repo, self.settings.include_prereleases)
+            rel = gh.list_releases(self.board.repo)   # all of them: the list hides what Settings says to
             try:   # CI builds of every commit; a repo without the workflow just has none
                 builds = gh.list_builds(self.board.repo)
             except Exception:

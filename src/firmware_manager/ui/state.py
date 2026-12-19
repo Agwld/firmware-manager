@@ -340,6 +340,9 @@ class AppState(QObject):
             return LABELS[state], explain(state, build), state
         if rec.tag.startswith("local:"):
             return "file " + rec.tag[len("local:"):], "", "unknown"
+        rel = self.find_release(rec.board_id, rec.tag)   # e.g. recorded by commit, tagged since
+        if rel is not None:
+            return rel.tag, getattr(rel, "tooltip", ""), "ci"
         return rec.tag, "", state
 
     def current(self, board_id: str):
@@ -391,13 +394,53 @@ class AppState(QObject):
             self.releases.get(board_id),
         )
 
+    def visible_releases(self, board_id: str) -> list:
+        """What the versions list shows: everything, or only full releases if Settings says so.
+        (Matching and naming always use the full list.)"""
+        rels = self.releases.get(board_id) or []
+        if self.settings.include_prereleases:
+            return rels
+        return [r for r in rels if r.kind == "release" and not r.prerelease]
+
+    def find_release(self, board_id: str, name: str):
+        """The build or release a package refers to. Packages store names, and a build's name
+        changes when it's tagged, so also look it up by its old date name or commit hash."""
+        if not name:
+            return None
+        rels = self.releases.get(board_id) or []
+        for r in rels:
+            if r.tag == name:
+                return r
+        for r in rels:
+            if r.date_name and r.date_name == name:
+                return r
+            if len(name) >= 7 and r.commit and r.commit.startswith(name):
+                return r
+        return None
+
+    def wanted_name(self, board_id: str, name: str) -> str:
+        """What a package's entry is called now (its tag, once the build has been tagged)."""
+        rel = self.find_release(board_id, name)
+        return rel.tag if rel else name
+
     def suite_match(self, board_id: str) -> tuple[str | None, bool | None]:
-        """(wanted tag, matches?) for the active suite, or (None, None)."""
+        """(wanted name, matches?) for the active package, or (None, None)."""
         suite = self.suites.active
         if not suite:
             return None, None
         wanted = suite.wanted(board_id)
         if wanted is None:
             return None, None
+        return self.wanted_name(board_id, wanted), self.runs(board_id, wanted)
+
+    def runs(self, board_id: str, name: str) -> bool:
+        """Whether the board is on that build or release, compared by commit where known."""
         have = self.version_on_car(board_id)
-        return wanted, bool(have and have.lstrip("v") == wanted.lstrip("v"))
+        if not have:
+            return False
+        want = self.find_release(board_id, name)
+        cur = self.find_release(board_id, have)
+        if want is not None and cur is not None and want.commit and cur.commit:
+            return want.commit == cur.commit
+        name = want.tag if want is not None else name
+        return have.lstrip("v") == name.lstrip("v")

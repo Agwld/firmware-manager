@@ -343,3 +343,19 @@ def test_trackside_local_build(window, qtbot, monkeypatch, tmp_path):
     # had CI produced a different binary, it would stay a local build, marked untrackable
     st.releases["vcu"] = [replace(build, hashes={"VCU.srec": "0" * 64})]
     assert window.home.tiles["vcu"].chip() == ("Untrackable build", "local")
+
+
+def test_package_still_matches_after_the_build_is_tagged(window):
+    from dataclasses import replace
+
+    st = window.state
+    base = st.releases["vcu"][0]
+    build = replace(base, tag="3f9a2c1", kind="build", commit="3f9a2c1" + "0" * 33)
+    st.releases["vcu"] = [build]
+    st.history.record("vcu", "3f9a2c1", "VCU.srec", "x", "can", "simulated", True)
+    st.suites.upsert(Suite(id="", name="FSG Endurance", versions={"vcu": "3f9a2c1"}))
+    st.suites.active_id = st.suites.suites[-1].id
+    assert st.suite_match("vcu") == ("3f9a2c1", True)
+    st.releases["vcu"] = [replace(build, tag="v2.1", kind="release")]   # tagged later
+    assert st.version_on_car("vcu") == "v2.1"
+    assert st.suite_match("vcu") == ("v2.1", True)

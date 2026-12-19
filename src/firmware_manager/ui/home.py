@@ -699,7 +699,7 @@ class TargetPanel(QFrame):
         for b in off[:3]:
             row = QLabel(f"<span style='color:{P.fg}; font-weight:500'>{b.name}</span>")
             have = self.state.version_on_car(b.id) or "No record"
-            right = QLabel(f"{have} → {suite.wanted(b.id)}")
+            right = QLabel(f"{have} → {self.state.wanted_name(b.id, suite.wanted(b.id))}")
             right.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
             w = QWidget()
             h = QHBoxLayout(w)
