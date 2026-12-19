@@ -5,7 +5,6 @@ from __future__ import annotations
 from PySide6.QtCore import QEvent, Qt
 from PySide6.QtWidgets import QApplication, QFileDialog, QMainWindow, QStackedWidget, QVBoxLayout
 
-from .. import __version__
 from ..config import APP_NAME, KNOWN_CAN_DEVICES, TRANSPORTS
 from . import terms, theme
 from .batch import BatchFlashDialog
@@ -21,7 +20,7 @@ class MainWindow(QMainWindow):
     def __init__(self, state: AppState):
         super().__init__()
         self.state = state
-        self.setWindowTitle(f"{APP_NAME} {__version__}")
+        self.setWindowTitle(APP_NAME)
         self.setWindowFlags(self.windowFlags() | Qt.FramelessWindowHint)  # the carbon header is the title bar
         self.resize(1280, 800)
         self.setMinimumSize(980, 680)

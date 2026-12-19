@@ -44,6 +44,10 @@ jobs:
           python-version: "3.12"
       - run: pip install -e ".[dev]"
       - run: python tools/fetch_openblt.py
+      - name: Stamp the build with its commit
+        shell: bash
+        run: |
+          printf 'COMMIT = "%s"\nDATE = "%s"\n' "$GITHUB_SHA" "$(date -u '+%d %b %Y')" > src/firmware_manager/_build.py
       - run: python -m PyInstaller --noconfirm firmware-manager.spec
       - name: Zip
         shell: pwsh

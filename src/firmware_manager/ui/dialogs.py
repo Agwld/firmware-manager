@@ -170,9 +170,9 @@ class SettingsDialog(Sheet):
         data = self.button("Open data folder", lambda: QDesktopServices.openUrl(
             QUrl.fromLocalFile(str(user_data_dir()))), left=True)
         data.setObjectName("rowLink")
-        from .. import __version__
+        from ..build import build_label
 
-        self.version_btn = self.button(f"Version {__version__}", self._version_clicked, left=True)
+        self.version_btn = self.button(build_label(), self._version_clicked, left=True)
         self.version_btn.setObjectName("rowLink")
         self.version_btn.setCursor(Qt.ArrowCursor)
         self._taps = 0
@@ -185,15 +185,15 @@ class SettingsDialog(Sheet):
     DEV_TAPS = 20
 
     def _version_clicked(self) -> None:
-        """Clicking the version number 20 times turns developer settings on or off."""
-        from .. import __version__
+        """Clicking the build label 20 times turns developer settings on or off."""
+        from ..build import build_label
 
         self._taps += 1
         left = self.DEV_TAPS - self._taps
         if left <= 0:
             self._taps = 0
             self._toggle_dev()
-            self.version_btn.setText(f"Version {__version__}")
+            self.version_btn.setText(build_label())
         elif left <= 5:
             self.version_btn.setText(f"{left} more to {'hide' if self.dev.isVisible() else 'show'} developer settings")
 

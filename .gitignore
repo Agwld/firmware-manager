@@ -18,3 +18,4 @@ vendor/
 .idea/
 .DS_Store
 Thumbs.db
+src/firmware_manager/_build.py
