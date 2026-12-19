@@ -27,6 +27,7 @@ def main(argv: list[str] | None = None) -> int:
     state = AppState(settings=settings)
     win = MainWindow(state)
     win.show()
+    win.play_intro()
     return app.exec()
 
 

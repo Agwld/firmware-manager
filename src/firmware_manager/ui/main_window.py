@@ -136,6 +136,11 @@ class MainWindow(QMainWindow):
         self.page.restyle()
         self.centralWidget().update()
 
+    def play_intro(self) -> None:
+        """The carbon bars open like a vault door over the home page."""
+        from .intro import VaultIntro
+        VaultIntro(self.centralWidget()).play()
+
     def _nav(self, key: str) -> None:
         {"packages": self.open_packages, "libraries": self.open_libraries, "history": self.open_history,
          "settings": self.open_settings}[key]()
