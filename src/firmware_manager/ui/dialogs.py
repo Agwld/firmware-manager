@@ -24,7 +24,7 @@ from ..config import (
 )
 from ..suites import IGNORE, Suite
 from . import terms, theme
-from .sheet import Expander, Section, Segmented, Sheet, ask, notify
+from .sheet import Section, Segmented, Sheet, ask, notify
 from .. import github_auth
 
 LINKS = [("can", "CAN"), ("usb", "USB"), ("rs232", "Serial"), ("net", "OTA")]
@@ -92,6 +92,10 @@ class SettingsDialog(Sheet):
         self.can_channel.setValue(settings.can_channel)
         self.can_channel.setMaximumWidth(80)
         conn.row("channel", "Channel", self.can_channel, "Leave at 0 unless the adapter has several ports.")
+        self.can_bitrate = _combo([(b, f"{b / 1e6:g} Mbit/s" if b >= 1e6 else f"{b // 1000} kbit/s")
+                                   for b in BITRATES], settings.can_bitrate)
+        self.can_bitrate.setMaximumWidth(160)
+        conn.row("bitrate", "Bus bitrate", self.can_bitrate, "The car's CAN bus runs at 1 Mbit/s.")
 
         self.serial_port = QLineEdit(settings.serial_port)
         self.serial_port.setPlaceholderText("e.g. COM3")
@@ -146,27 +150,9 @@ class SettingsDialog(Sheet):
         team.full(self.prerelease)
         self.add(team)
 
-        # advanced ----------------------------------------------------------
-        adv = Section()
-        self.can_bitrate = _combo([(b, f"{b / 1e6:g} Mbit/s" if b >= 1e6 else f"{b // 1000} kbit/s")
-                                   for b in BITRATES], settings.can_bitrate)
-        adv.row("bitrate", "CAN bitrate", self.can_bitrate, "The car's CAN bus runs at 1 Mbit/s.")
-        self.t4 = QSpinBox()
-        self.t4.setRange(1, 60)
-        self.t4.setSuffix(" s")
-        self.t4.setValue(max(1, settings.timeout_t4_ms // 1000))
-        self.t4.setMaximumWidth(80)
-        adv.row("t4", "Erase timeout", self.t4)
-        tools = QWidget()
-        tl = QHBoxLayout(tools)
-        tl.setContentsMargins(0, 0, 0, 0)
-        tl.addWidget(_link_button("Open data folder", lambda: QDesktopServices.openUrl(
-            QUrl.fromLocalFile(str(user_data_dir())))))
-        tl.addStretch()
-        adv.full(tools)
-        self.adv = adv
-        self.add(Expander("Advanced", adv))
-        self.add(adv)
+        data = self.button("Open data folder", lambda: QDesktopServices.openUrl(
+            QUrl.fromLocalFile(str(user_data_dir()))), left=True)
+        data.setObjectName("rowLink")
 
         self.button("Cancel", self.reject)
         self.button("Save", self.accept, primary=True)
@@ -225,10 +211,10 @@ class SettingsDialog(Sheet):
         wifi = t == "net" and self.ota_kind.value == "wifi"
         for key, vis in (("adapter", t == "can"), ("custom", t == "can" and other), ("channel", t == "can"),
                          ("port", t == "rs232"), ("baud", t == "rs232"), ("ota", t == "net"),
-                         ("cell", t == "net" and not wifi), ("addr", wifi), ("netport", wifi)):
+                         ("cell", t == "net" and not wifi), ("addr", wifi), ("netport", wifi),
+                         ("bitrate", t == "can")):
             sec.show_row(key, vis)
         self.usb_note.setVisible(t == "usb")
-        self.adv.show_row("bitrate", t == "can")
         self.adjustSize()
 
     def _device_name(self) -> str:
@@ -246,7 +232,6 @@ class SettingsDialog(Sheet):
         s.serial_baud = self.serial_baud.currentData()
         s.net_address = self.net_address.text().strip()
         s.net_port = self.net_port.value()
-        s.timeout_t4_ms = self.t4.value() * 1000
         s.ota_kind = self.ota_kind.value
         s.include_prereleases = self.prerelease.isChecked()
         s.state_repo = _repo_from_text(self.state_repo.text()) if self.state_repo.text().strip() else ""
@@ -415,38 +400,25 @@ class BoardDialog(Sheet):
         self.rx.setValue(b.can.rx_id)
         self.ext = flash.row("ext", "", QCheckBox("29-bit IDs"))
         self.ext.setChecked(b.can.extended)
-        self.usb = QCheckBox("Can also be flashed over USB")
+        also = QWidget()
+        ah = QHBoxLayout(also)
+        ah.setContentsMargins(0, 0, 0, 0)
+        ah.setSpacing(18)
+        self.usb = QCheckBox("USB")
         self.usb.setChecked("usb" in b.links)
-        flash.full(self.usb)
-        self.flash_section = flash
-        self.add(flash)
-
-        adv = Section()
-        self.bid = adv.row("id", "ID", QLineEdit(b.id), "Links the board to its history. Avoid changing it.")
-        self.bid.setPlaceholderText("Made from the name")
-        self.asset = adv.row("asset", "Release file", QLineEdit(b.asset))
-        self.asset.setPlaceholderText("*.srec")
-        self.mcu = adv.row("mcu", "MCU", QLineEdit(b.mcu))
-        self.mcu.setPlaceholderText("e.g. STM32F746ZG")
-        self.cm = QSpinBox()
-        self.cm.setRange(0, 255)
-        self.cm.setValue(b.connect_mode)
-        self.cm.setMaximumWidth(80)
-        adv.row("cm", "Connect mode", self.cm)
-        extra = QWidget()
-        eh = QHBoxLayout(extra)
-        eh.setContentsMargins(0, 0, 0, 0)
         self.serial = QCheckBox("Serial")
         self.serial.setChecked("rs232" in b.links)
         self.net = QCheckBox("OTA")
         self.net.setChecked("net" in b.links)
-        eh.addWidget(self.serial)
-        eh.addSpacing(16)
-        eh.addWidget(self.net)
-        eh.addStretch()
-        adv.row("links", "Other links", extra)
-        self.add(Expander("Advanced", adv))
-        self.add(adv)
+        for cb in (self.usb, self.serial, self.net):
+            ah.addWidget(cb)
+        ah.addStretch()
+        flash.row("also", "Also flashed over", also)
+        self.flash_section = flash
+        self.add(flash)
+
+        # Fixed per board and not worth showing: id (made from the name), release file, MCU, connect mode.
+        self.fixed = b
 
         if board:
             self.button("Remove board", self._remove, danger=True, left=True)
@@ -501,7 +473,7 @@ class BoardDialog(Sheet):
 
     def _save(self) -> None:
         name = self.name.text().strip()
-        bid = re.sub(r"[^a-z0-9_-]", "_", (self.bid.text().strip() or name).lower())
+        bid = self.original.id if self.original else re.sub(r"[^a-z0-9_-]", "_", name.lower())
         repo = _repo_from_text(self.repo.text())
         if not name or not bid or "/" not in repo:
             notify(self, "A few details missing", "Give the board a name and a GitHub repo (owner/name).")
@@ -510,9 +482,9 @@ class BoardDialog(Sheet):
                            if cb.isChecked()]
         board = Board(
             id=bid, name=name, repo=repo, description=self.desc.text().strip(),
-            asset=self.asset.text().strip() or "*.srec", mcu=self.mcu.text().strip(), color=self.color,
+            asset=self.fixed.asset or "*.srec", mcu=self.fixed.mcu, color=self.color,
             can=CanIds(self.tx.value(), self.rx.value(), self.ext.isChecked()),
-            connect_mode=self.cm.value(), image=self.image, links=links,
+            connect_mode=self.fixed.connect_mode, image=self.image, links=links,
         )
         try:
             validate_boards(self.others + [board])

@@ -111,6 +111,53 @@ class ModeSwitch(QWidget):
         p.end()
 
 
+class WinButton(QPushButton):
+    """Minimise / maximise / close, drawn to match the bar instead of the Windows default."""
+
+    def __init__(self, kind: str):
+        super().__init__()
+        self.kind = kind
+        self.setFixedSize(46, BAR_H)
+        self.setFocusPolicy(Qt.NoFocus)
+        self.setObjectName("winBtn")
+        self.setToolTip({"min": "Minimise", "max": "Maximise", "close": "Close"}[kind])
+
+    def paintEvent(self, _e):
+        P = theme.P
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        hover = self.underMouse()
+        if hover:
+            p.fillRect(self.rect(), QColor("#e81123") if self.kind == "close" else QColor(P.hover))
+        p.setPen(QPen(QColor("#ffffff" if hover and self.kind == "close" else P.fg), 1.1))
+        c = QRectF(self.rect()).center()
+        if self.kind == "min":
+            p.drawLine(QPointF(c.x() - 5, c.y()), QPointF(c.x() + 5, c.y()))
+        elif self.kind == "max":
+            if self.window().isMaximized():
+                p.drawRect(QRectF(c.x() - 5, c.y() - 3, 8, 8))
+                p.drawPolyline([QPointF(c.x() - 3, c.y() - 5), QPointF(c.x() + 5, c.y() - 5),
+                                QPointF(c.x() + 5, c.y() + 3)])
+            else:
+                p.drawRect(QRectF(c.x() - 5, c.y() - 5, 10, 10))
+        else:
+            p.drawLine(QPointF(c.x() - 5, c.y() - 5), QPointF(c.x() + 5, c.y() + 5))
+            p.drawLine(QPointF(c.x() + 5, c.y() - 5), QPointF(c.x() - 5, c.y() + 5))
+        p.end()
+
+    def enterEvent(self, e):
+        self.update()
+        super().enterEvent(e)
+
+    def leaveEvent(self, e):
+        self.update()
+        super().leaveEvent(e)
+
+
+def toggle_max(w: QWidget) -> None:
+    w.showNormal() if w.isMaximized() else w.showMaximized()
+
+
 class Header(CarbonBar):
     home = Signal()
     nav = Signal(str)          # key of the nav link clicked
@@ -119,7 +166,7 @@ class Header(CarbonBar):
     def __init__(self, links: list[tuple[str, str]], mode: str):
         super().__init__(HEADER_BAND, "bottom")
         lay = QHBoxLayout(self)
-        lay.setContentsMargins(64, 0, 64, 0)
+        lay.setContentsMargins(64, 0, 0, 0)
         lay.setSpacing(0)
         self.logo = Logo(42)
         self.logo.setCursor(Qt.PointingHandCursor)
@@ -148,6 +195,23 @@ class Header(CarbonBar):
         self.switch = ModeSwitch(mode)
         self.switch.changed.connect(self.mode_changed)
         lay.addWidget(self.switch)
+        lay.addSpacing(28)
+        self.win_buttons = {k: WinButton(k) for k in ("min", "max", "close")}
+        self.win_buttons["min"].clicked.connect(lambda: self.window().showMinimized())
+        self.win_buttons["max"].clicked.connect(lambda: toggle_max(self.window()))
+        self.win_buttons["close"].clicked.connect(lambda: self.window().close())
+        for b in self.win_buttons.values():
+            lay.addWidget(b)
+
+    # The header is the title bar: drag to move (keeps Windows snapping), double-click to maximise.
+    def mousePressEvent(self, e):
+        if e.button() == Qt.LeftButton and self.window().windowHandle():
+            self.window().windowHandle().startSystemMove()
+        super().mousePressEvent(e)
+
+    def mouseDoubleClickEvent(self, e):
+        if e.button() == Qt.LeftButton:
+            toggle_max(self.window())
 
     def refresh(self) -> None:
         self.logo.refresh()
@@ -182,3 +246,42 @@ class Footer(CarbonBar):
         dot = {True: theme.GOOD, False: theme.BAD, None: theme.P.muted}[ok]
         self.link.setText(f"<span style='color:{dot}'>●</span>&nbsp; "
                           f"<b style='color:{theme.P.fg}'>{name}</b> {detail}")
+
+
+class ResizeGrips:
+    """Thin invisible edges and corners that resize a frameless window."""
+
+    EDGE = 6
+
+    def __init__(self, window: QWidget):
+        self.window = window
+        E = Qt.Edge
+        spec = [(E.LeftEdge, Qt.SizeHorCursor), (E.RightEdge, Qt.SizeHorCursor),
+                (E.TopEdge, Qt.SizeVerCursor), (E.BottomEdge, Qt.SizeVerCursor),
+                (E.TopEdge | E.LeftEdge, Qt.SizeFDiagCursor), (E.BottomEdge | E.RightEdge, Qt.SizeFDiagCursor),
+                (E.TopEdge | E.RightEdge, Qt.SizeBDiagCursor), (E.BottomEdge | E.LeftEdge, Qt.SizeBDiagCursor)]
+        self.grips = []
+        for edges, cursor in spec:
+            g = QWidget(window)
+            g.setCursor(cursor)
+            g.setAttribute(Qt.WA_TranslucentBackground)
+            g.mousePressEvent = lambda e, ed=edges: (
+                window.windowHandle().startSystemResize(ed)
+                if e.button() == Qt.LeftButton and window.windowHandle() else None)
+            self.grips.append((edges, g))
+        self.place()
+
+    def place(self) -> None:
+        w, h, d = self.window.width(), self.window.height(), self.EDGE
+        E = Qt.Edge
+        geo = {
+            E.LeftEdge: (0, d, d, h - 2 * d), E.RightEdge: (w - d, d, d, h - 2 * d),
+            E.TopEdge: (d, 0, w - 2 * d, d), E.BottomEdge: (d, h - d, w - 2 * d, d),
+            E.TopEdge | E.LeftEdge: (0, 0, d, d), E.BottomEdge | E.RightEdge: (w - d, h - d, d, d),
+            E.TopEdge | E.RightEdge: (w - d, 0, d, d), E.BottomEdge | E.LeftEdge: (0, h - d, d, d),
+        }
+        hide = self.window.isMaximized() or self.window.isFullScreen()
+        for edges, g in self.grips:
+            g.setGeometry(*geo[edges])
+            g.setVisible(not hide)
+            g.raise_()

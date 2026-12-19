@@ -21,6 +21,12 @@ from .state import AppState
 CARD_W, CARD_H, GAP = 211, 262, 24
 COLUMN = 1152          # content width at the design size
 MIN_SIDE = 64          # left/right margin
+DESIGN = (1280, 800)   # window size the card sizes above are drawn for
+
+
+def ui_scale(w: int, h: int) -> float:
+    """How much to grow cards when the window is bigger than the design size."""
+    return max(1.0, min(1.8, w / DESIGN[0], h / DESIGN[1]))
 
 
 def ago(dt: datetime) -> str:
@@ -82,7 +88,7 @@ def paint_board_art(p: QPainter, rect: QRectF, board: Board | None) -> None:
     if board and board.image_path():
         pix = QPixmap(str(board.image_path()))
     if pix and not pix.isNull():
-        dpr = p.device().devicePixelRatioF() if p.device() else 1.0
+        dpr = (p.device().devicePixelRatioF() if p.device() else 1.0) * p.transform().m11()  # card zoom too
         target = rect.size() * dpr
         scaled = pix.scaled(int(target.width()), int(target.height()), Qt.KeepAspectRatio,
                             Qt.SmoothTransformation)
@@ -109,6 +115,7 @@ class Card(QWidget):
 
     def __init__(self):
         super().__init__()
+        self.k = 1.0
         self.setFixedSize(CARD_W, CARD_H)
         self.setCursor(Qt.PointingHandCursor)
         self.hover = False
@@ -117,6 +124,18 @@ class Card(QWidget):
         self.shadow.setBlurRadius(28)
         self.setGraphicsEffect(self.shadow)
         self.restyle()
+
+    def set_scale(self, k: float) -> None:
+        self.k = k
+        self.setFixedSize(round(CARD_W * k), round(CARD_H * k))
+        self.update()
+
+    def _painter(self) -> QPainter:
+        """Painter in design units: everything is drawn for a 211 x 262 card, then scaled."""
+        p = QPainter(self)
+        p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
+        p.scale(self.width() / CARD_W, self.height() / CARD_H)
+        return p
 
     def restyle(self) -> None:
         self.shadow.setColor(QColor(0, 0, 0, theme.P.shadow + (25 if self.hover else 0)))
@@ -134,7 +153,7 @@ class Card(QWidget):
 
     def _frame(self, p: QPainter) -> QRectF:
         P = theme.P
-        r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        r = QRectF(0, 0, CARD_W, CARD_H).adjusted(0.5, 0.5, -0.5, -0.5)
         path = QPainterPath()
         path.addRoundedRect(r, 18, 18)
         p.fillPath(path, QColor(P.hover if self.hover else P.card))
@@ -184,8 +203,7 @@ class BoardCard(Card):
 
     def paintEvent(self, _e):
         P = theme.P
-        p = QPainter(self)
-        p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
+        p = self._painter()
         r = self._frame(p)
         paint_board_art(p, QRectF(r.x() + 8, r.y() + 14, r.width() - 16, 140), self.board)
 
@@ -246,9 +264,8 @@ class AddCard(Card):
 
     def paintEvent(self, _e):
         P = theme.P
-        p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
-        r = QRectF(self.rect()).adjusted(1, 1, -1, -1)
+        p = self._painter()
+        r = QRectF(0, 0, CARD_W, CARD_H).adjusted(1, 1, -1, -1)
         pen = QPen(QColor(theme.ACCENT if self.hover else P.line), 1.5, Qt.DashLine)
         pen.setDashPattern([4, 3])
         p.setPen(pen)
@@ -321,6 +338,25 @@ class Rail(QScrollArea):
         self.anim.setEasingCurve(QEasingCurve.OutCubic)
         self.horizontalScrollBar().valueChanged.connect(lambda _v: self.moved.emit())
         self.side = MIN_SIDE
+        self.k = 1.0
+
+    def set_scale(self, k: float) -> None:
+        if abs(k - self.k) < 0.01:
+            return
+        self.k = k
+        self.side = round(MIN_SIDE * k)
+        self.setFixedHeight(round(CARD_H * k) + 40)
+        for c in self.cards:
+            c.set_scale(k)
+        self.relayout()
+
+    @property
+    def cw(self) -> int:
+        return round(CARD_W * self.k)
+
+    @property
+    def gap(self) -> int:
+        return round(GAP * self.k)
 
     def set_cards(self, cards: list[Card]) -> None:
         for c in self.cards:
@@ -329,24 +365,25 @@ class Rail(QScrollArea):
         self.cards = cards
         for c in cards:
             c.setParent(self.host)
+            c.set_scale(self.k)
             c.show()
         self.relayout()
 
     @property
     def overflowing(self) -> bool:
         n = len(self.cards)
-        return n * CARD_W + (n - 1) * GAP > self.viewport().width() - 2 * self.side
+        return n * self.cw + (n - 1) * self.gap > self.viewport().width() - 2 * self.side
 
     def relayout(self) -> None:
         n = len(self.cards)
         vw = self.viewport().width()
-        row = n * CARD_W + max(0, n - 1) * GAP
+        row = n * self.cw + max(0, n - 1) * self.gap
         over = self.overflowing
         left = self.side if over else max(self.side, (vw - row) // 2)
         width = left + row + (self.side if over else 0)
-        self.host.resize(max(vw, width), CARD_H + 40)
+        self.host.resize(max(vw, width), self.height())
         for i, c in enumerate(self.cards):
-            c.move(left + i * (CARD_W + GAP), 12)
+            c.move(left + i * (self.cw + self.gap), 12)
         self.fade.setVisible(over and self.horizontalScrollBar().value() < self.horizontalScrollBar().maximum())
         self.fade.setGeometry(vw - 120, 0, 120, self.viewport().height())
         self.fade.raise_()
@@ -358,8 +395,8 @@ class Rail(QScrollArea):
 
     def page(self, direction: int) -> None:
         sb = self.horizontalScrollBar()
-        per = max(1, (self.viewport().width() - 2 * self.side + GAP) // (CARD_W + GAP))
-        step = per * (CARD_W + GAP)
+        per = max(1, (self.viewport().width() - 2 * self.side + self.gap) // (self.cw + self.gap))
+        step = per * (self.cw + self.gap)
         target = max(0, min(sb.maximum(), sb.value() + direction * step))
         self.anim.stop()
         self.anim.setStartValue(sb.value())
@@ -380,7 +417,7 @@ class Rail(QScrollArea):
         """1-based first and last card index fully in view."""
         x0 = self.horizontalScrollBar().value()
         vw = self.viewport().width()
-        shown = [i + 1 for i, c in enumerate(self.cards) if c.x() >= x0 and c.x() + CARD_W <= x0 + vw]
+        shown = [i + 1 for i, c in enumerate(self.cards) if c.x() >= x0 and c.x() + self.cw <= x0 + vw]
         return (shown[0], shown[-1]) if shown else (0, 0)
 
     def paintEvent(self, e):
@@ -586,6 +623,7 @@ class HomePage(QWidget):
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 30, 0, 24)
         outer.setSpacing(0)
+        outer.addStretch(1)  # keeps the content vertically centred in a big window
 
         head = QHBoxLayout()
         head.setContentsMargins(MIN_SIDE, 0, MIN_SIDE, 0)
@@ -692,6 +730,20 @@ class HomePage(QWidget):
             t.refresh()
         self.target.refresh()
         self.recent.refresh()
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        win = self.window()
+        k = ui_scale(win.width(), win.height())
+        self.rail.set_scale(k)
+        side = round(MIN_SIDE * k)
+        self.head.setContentsMargins(side, 0, side, 0)
+        self.panels.layout().setContentsMargins(side, 0, side, 0)
+        self.panels.layout().setSpacing(round(GAP * k))
+        rows = max(4, min(10, 4 + (win.height() - DESIGN[1]) // 70))  # more recent flashes when there's room
+        if rows != self.recent.ROWS:
+            self.recent.ROWS = rows
+            self.recent.refresh()
 
     def restyle(self) -> None:
         for c in self.rail.cards:

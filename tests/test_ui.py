@@ -174,5 +174,11 @@ def test_package_flash_skips_boards_that_are_not_connected(window, qtbot, monkey
     qtbot.waitUntil(lambda: not dlg.busy(), timeout=30000)
     assert dlg.results == {"vcu": "ok", "dash": "offline"}
     assert dlg.status["dash"].text() == "Not connected"
-    assert "Dash" in dlg.summary.text() and "not powered or not connected" in dlg.summary.text()
+    assert dlg.go_btn.text() == "1 of 2 done"
     assert window.state.history.current("dash") is None  # nothing recorded for a board that never answered
+
+
+def test_cards_grow_with_the_window(window, qtbot):
+    w0 = window.home.rail.cards[0].width()
+    window.resize(2200, 1350)
+    qtbot.waitUntil(lambda: window.home.rail.cards[0].width() > w0 * 1.4)

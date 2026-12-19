@@ -15,9 +15,7 @@ class BatchFlashDialog(Sheet):
     def __init__(self, state: AppState, board_ids: list[str], parent=None):
         self.suite = state.suites.active
         name = self.suite.name if self.suite else "?"
-        super().__init__(f"Load the {name} {terms.set_}",
-                         f"Flashes each board in the {terms.set_} that needs it, one at a time. Boards that "
-                         "don't answer are skipped and listed at the end.", parent=parent, width=580)
+        super().__init__(f"Load the {name} {terms.set_}", parent=parent, width=580)
         self.state = state
         self.run: FlashRun | None = None
         self.queue: list[tuple] = []   # (board, release, asset)
@@ -63,13 +61,7 @@ class BatchFlashDialog(Sheet):
             self.status[bid], self.bars[bid] = st, bar
         grid.setColumnStretch(1, 1)
         self.add(box)
-        self.summary = QLabel()
-        self.summary.setWordWrap(True)
-        self.summary.setMinimumWidth(580 - 56)
-        self.summary.setContentsMargins(4, 0, 4, 0)
-        self.summary.hide()
-        self.add(self.summary)
-        self.add(SafetyBox(width=580 - 56))
+        self.safety = self.add(SafetyBox(width=580 - 56))
 
         self.log = QPlainTextEdit()
         self.log.setReadOnly(True)
@@ -91,6 +83,8 @@ class BatchFlashDialog(Sheet):
         self.adjustSize()
 
     def _start(self) -> None:
+        self.safety.hide()  # the warning is for before you start
+        self.adjustSize()
         self.go_btn.setEnabled(False)
         self.close_btn.setText("Stop")
         self._next()
@@ -130,23 +124,8 @@ class BatchFlashDialog(Sheet):
         self._next()
 
     def _summarise(self) -> None:
-        names = {b.id: b.name for b in self.state.boards}
-        offline = [names.get(k, k) for k, v in self.results.items() if v == "offline"]
-        failed = [names.get(k, k) for k, v in self.results.items() if v not in ("ok", "offline")]
         done = sum(v == "ok" for v in self.results.values())
-        parts = []
-        if offline:
-            parts.append(f"{_join(offline)} {'was' if len(offline) == 1 else 'were'} not powered or not "
-                         f"connected, so {'it was' if len(offline) == 1 else 'they were'} skipped. Power "
-                         f"{'it' if len(offline) == 1 else 'them'} up and run this again to finish the {terms.set_}.")
-        if failed:
-            parts.append(f"{_join(failed)} failed. The log has the details.")
-        if parts:
-            self.summary.setText("  ".join(parts))
-            self.summary.setStyleSheet(f"color:{theme.BAD if failed else theme.P.fg}")
-            self.summary.show()
-        self.go_btn.setText("Done" if not (offline or failed) else f"{done} of {len(self.results)} done")
-        self.adjustSize()
+        self.go_btn.setText("Done" if done == len(self.results) else f"{done} of {len(self.results)} done")
 
     def _close(self) -> None:
         if self.run:
@@ -165,6 +144,3 @@ class BatchFlashDialog(Sheet):
     def busy(self) -> bool:
         return self.run is not None
 
-
-def _join(names: list[str]) -> str:
-    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]

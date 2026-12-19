@@ -179,20 +179,34 @@ class Sheet(QDialog):
         super().__init__(parent)
         self.setWindowTitle(title)
         self.setObjectName("sheet")
+        # No Windows title bar: the sheet draws its own title and close button, and drags from anywhere empty.
+        self.setWindowFlags(Qt.Dialog | Qt.FramelessWindowHint)
         self.setMinimumWidth(width)
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(28, 24, 28, 20)
+        lay.setContentsMargins(28, 22, 18, 20)
         lay.setSpacing(0)
+        top = QHBoxLayout()
+        top.setContentsMargins(0, 0, 0, 0)
         t = QLabel(title)
         t.setObjectName("sheetTitle")
         t.setWordWrap(True)
-        lay.addWidget(t)
+        top.addWidget(t, 1)
+        self.close_btn = QPushButton("✕")
+        self.close_btn.setObjectName("sheetClose")
+        self.close_btn.setCursor(Qt.PointingHandCursor)
+        self.close_btn.setFocusPolicy(Qt.NoFocus)
+        self.close_btn.setFixedSize(30, 30)
+        self.close_btn.clicked.connect(self.reject)
+        top.addWidget(self.close_btn, 0, Qt.AlignTop)
+        lay.addLayout(top)
+        self.title_lbl = t
         self.subtitle = QLabel(subtitle)
         self.subtitle.setObjectName("muted")
         self.subtitle.setWordWrap(True)
         self.subtitle.setVisible(bool(subtitle))
+        self.subtitle.setContentsMargins(0, 0, 10, 0)
         for lbl in (t, self.subtitle):  # word-wrapped labels need a width to size their height
-            lbl.setMinimumWidth(width - 56)
+            lbl.setMinimumWidth(width - 56 - (40 if lbl is t else 0))
             lbl.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)
         lay.addSpacing(4)
         lay.addWidget(self.subtitle)
@@ -200,6 +214,7 @@ class Sheet(QDialog):
 
         self.body = QVBoxLayout()
         self.body.setSpacing(12)
+        self.body.setContentsMargins(0, 0, 10, 0)
         if scroll:
             host = QWidget()
             host.setLayout(self.body)
@@ -215,6 +230,7 @@ class Sheet(QDialog):
 
         self.footer = QHBoxLayout()
         self.footer.setSpacing(10)
+        self.footer.setContentsMargins(0, 0, 10, 0)
         self.footer_left = QHBoxLayout()
         self.footer.addLayout(self.footer_left)
         self.footer.addStretch()
@@ -223,6 +239,11 @@ class Sheet(QDialog):
     def add(self, w: QWidget) -> QWidget:
         self.body.addWidget(w)
         return w
+
+    def mousePressEvent(self, e):
+        if e.button() == Qt.LeftButton and self.windowHandle():
+            self.windowHandle().startSystemMove()
+        super().mousePressEvent(e)
 
     def showEvent(self, e):
         super().showEvent(e)

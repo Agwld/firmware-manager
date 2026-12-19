@@ -19,7 +19,7 @@ from ..status import latest_release
 from . import terms, theme
 from .home import ago, paint_board_art
 from .state import AppState
-from .sheet import SafetyBox, Section, Sheet, notify
+from .sheet import SafetyBox, Sheet, notify
 from .workers import FlashRun
 
 
@@ -462,18 +462,15 @@ class BoardPage(QWidget):
         b = self.board
         cur = self.state.history.current(b.id)
         sheet = Sheet(f"Flash {what} to {b.name}?", parent=self, width=540)
-        info = Section()
         warn = ""
         if cur and release and not cur.tag.startswith("local:") and version_key(release.tag) < version_key(cur.tag):
-            warn = "Downgrade"
+            warn = f"This is a downgrade from {cur.tag}."
         elif release and release.prerelease:
-            warn = "Pre-release"
-        new = QLabel(f"<b>{what}</b>" + (f"&nbsp;&nbsp;<span style='color:{theme.BAD}; font-weight:600'>"
-                                         f"{warn}</span>" if warn else ""))
-        info.row("on", "On the car", QLabel(cur.tag if cur else "No record"))
-        info.row("new", "New", new)
-        info.row("via", "Via", QLabel(self._link_text()))
-        sheet.add(info)
+            warn = "This is a pre-release."
+        if warn:
+            w = QLabel(warn)
+            w.setStyleSheet(f"color:{theme.BAD}; font-weight:600;")
+            sheet.add(w)
         sheet.add(SafetyBox(width=540 - 56))
         sheet.button("Cancel", sheet.reject)
         sheet.button(f"Flash {what}" if len(what) < 18 else "Flash", sheet.accept, primary=True)

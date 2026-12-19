@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from PySide6.QtCore import QEvent, Qt
 from PySide6.QtWidgets import QApplication, QFileDialog, QMainWindow, QStackedWidget, QVBoxLayout
 
 from .. import __version__
@@ -9,7 +10,7 @@ from ..config import APP_NAME, KNOWN_CAN_DEVICES, TRANSPORTS
 from . import terms, theme
 from .batch import BatchFlashDialog
 from .board_page import BoardPage
-from .chrome import Background, Footer, Header
+from .chrome import Background, Footer, Header, ResizeGrips
 from .dialogs import BoardDialog, HistoryDialog, SettingsDialog, SuitesDialog
 from .home import HomePage
 from .sheet import notify
@@ -21,6 +22,7 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.state = state
         self.setWindowTitle(f"{APP_NAME} {__version__}")
+        self.setWindowFlags(self.windowFlags() | Qt.FramelessWindowHint)  # the carbon header is the title bar
         self.resize(1280, 800)
         self.setMinimumSize(980, 680)
         theme.apply(QApplication.instance(), state.settings.theme)
@@ -46,6 +48,7 @@ class MainWindow(QMainWindow):
         cl.addWidget(self.stack, 1)
         cl.addWidget(self.footer)
         self.setCentralWidget(central)
+        self.grips = ResizeGrips(self)
 
         self.home.open_board.connect(self.open_board)
         self.home.add_board.connect(self.add_board)
@@ -65,6 +68,16 @@ class MainWindow(QMainWindow):
         state.sync()
 
     # ------------------------------------------------------------------ chrome
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self.grips.place()
+
+    def changeEvent(self, e):
+        super().changeEvent(e)
+        if e.type() == QEvent.WindowStateChange:
+            self.grips.place()
+            self.header.win_buttons["max"].update()
+
     def _toast(self, text: str) -> None:
         self.footer.target.setToolTip(text)
         self.footer.sync.setToolTip(text)
