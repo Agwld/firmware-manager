@@ -96,6 +96,14 @@ def test_tag_replaces_date_name():
     assert merged[0].hashes == {"VCU.srec": "x"}
 
 
+def test_tagging_an_old_build_keeps_its_place():
+    old = _build("a" * 40, {}, tag="aaaaaaa")
+    new = _build("b" * 40, {}, tag="bbbbbbb")
+    new.published_at = datetime(2026, 12, 19, 12, tzinfo=timezone.utc)
+    rel = Release("v1.0", "v1.0", datetime(2026, 12, 20, tzinfo=timezone.utc), False, False, "", "", commit="a" * 40)
+    assert [r.tag for r in merge_builds([rel], [new, old])] == ["bbbbbbb", "v1.0"]
+
+
 # --- local builds ------------------------------------------------------------------
 def test_clean_build_takes_ci_name_only_if_identical(repo):
     image = repo / "build" / "VCU.srec"

@@ -44,6 +44,7 @@ class Release:
     author: str = ""
     branch: str = ""
     hashes: dict = field(default_factory=dict)   # file name -> image hash (see image.py), from CI
+    built_at: datetime | None = None   # when CI built the commit: the list is in build order
 
     @property
     def tooltip(self) -> str:
@@ -296,12 +297,13 @@ def merge_builds(releases: list[Release], builds: list[Release]) -> list[Release
         if b:
             used.add(b.commit)
             r.date_name, r.message, r.author, r.branch = b.date_name, b.message, b.author, b.branch
+            r.built_at = b.published_at   # tagging later mustn't move it up the list
             r.hashes = {**b.hashes, **r.hashes}
             if not r.pick_asset("*.srec"):
                 r.assets = r.assets + b.assets
         out.append(r)
     out += [b for b in builds if b.commit not in used]
-    out.sort(key=lambda r: r.published_at or _EPOCH, reverse=True)
+    out.sort(key=lambda r: r.built_at or r.published_at or _EPOCH, reverse=True)
     return out
 
 
