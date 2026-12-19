@@ -63,7 +63,7 @@ def test_package_mismatch_shown(window):
     s = window.state.suites.upsert(Suite(id="", name="FSG Endurance", versions={"vcu": "v1.0.0"}))
     window.state.suites.set_active(s.id)
     window.state.suites_edited()
-    assert "Package wants v1.0.0" in window.home.tiles["vcu"].toolTip()
+    assert "FSG Endurance package: v1.0.0" in window.home.tiles["vcu"].toolTip()
     panel = window.home.target
     assert panel.name.text() == "FSG Endurance"
     assert panel.sub.text() == "0 of 1 boards match"

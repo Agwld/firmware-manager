@@ -323,7 +323,8 @@ class BoardPage(QWidget):
             text = f"<span style='color:{P.muted}'>No flash recorded yet</span>"
         wanted, ok = self.state.suite_match(b.id)
         if wanted and not ok:
-            text += f"<span style='color:{P.muted}'> · {terms.set_} wants {wanted}</span>"
+            name = self.state.suites.active.name
+            text += f"<span style='color:{P.muted}'> · {name} {terms.set_}: {wanted}</span>"
         self.current_lbl.setText(text)
 
         if s.transport == "can":
@@ -429,7 +430,7 @@ class BoardPage(QWidget):
                     it.setToolTip(f"SHA-256 {r.sha256}")
                 self.hist.setItem(i, c, it)
         self.hist.resizeColumnsToContents()
-        self.tab_history.setText(f"History  {len(recs)}" if recs else "History")
+        self.tab_history.setText("History")
 
     def _selected_release(self) -> Release | None:
         row = self.table.currentRow()

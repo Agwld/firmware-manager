@@ -182,7 +182,7 @@ class BoardCard(Card):
                  f"Latest release: {st.latest_tag or 'unknown'}"]
         wanted, ok = self.state.suite_match(b.id)
         if wanted:
-            lines.append(f"{terms.SET} wants {wanted}" + ("" if ok else " (doesn't match)"))
+            lines.append(f"{self.state.suites.active.name} {terms.set_}: {wanted}" + ("" if ok else " (doesn't match)"))
         self.setToolTip("\n".join(x for x in lines if x))
         self.update()
 
