@@ -97,11 +97,11 @@ class ModeSwitch(QWidget):
         r = QRectF(self.rect())
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(P.toggle))
-        p.drawRoundedRect(r, r.height() / 2, r.height() / 2)
+        p.drawRoundedRect(r, 4, 4)
         half = r.width() / 2
         on = QRectF(3 if self.mode == "light" else half, 3, half - 3, r.height() - 6)
         p.setBrush(QColor(P.toggle_on))
-        p.drawRoundedRect(on, on.height() / 2, on.height() / 2)
+        p.drawRoundedRect(on, 3, 3)
         f = p.font()
         f.setPointSizeF(8.5)
         p.setFont(f)

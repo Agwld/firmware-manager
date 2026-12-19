@@ -302,7 +302,7 @@ class BoardPage(QWidget):
         bg, fg = theme.chip_colors(st.state.value)
         self.pill.setText(st.label)
         self.pill.setStyleSheet(f"QLabel {{ background:{bg}; color:{fg}; border:1px solid transparent; "
-                                "border-radius:12px; padding:0 11px; font-size:9pt; font-weight:600; }")
+                                "border-radius:3px; padding:0 11px; font-size:9pt; font-weight:600; }")
         self.pill.setFixedHeight(24)
         rep = self.state.reported.get(b.id)
         presence = self.state.presence(b.id)
