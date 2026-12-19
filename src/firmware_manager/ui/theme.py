@@ -15,9 +15,9 @@ from PySide6.QtGui import QColor, QImage, QLinearGradient, QPainter, QPixmap
 
 FONT = "'Segoe UI Variable Text', 'Segoe UI', 'Inter', 'Helvetica Neue', Arial, sans-serif"
 
-ACCENT = "#1a0e9c"       # SUFST blue (fills)
-ACCENT_DEEP = "#140b7a"
-ACCENT_LIGHT = "#9d95f5"  # same hue, readable as text/outline on dark backgrounds
+ACCENT = "#2a56c6"       # SUFST blue
+ACCENT_DEEP = "#1f43a0"
+ACCENT_LIGHT = "#8fb0ff"  # same hue, for small text on dark backgrounds
 GOOD = "#34c759"
 BAD = "#ff5a52"
 
@@ -54,7 +54,7 @@ class Palette:
 
 
 DARK = Palette(
-    name="dark", dark=True, bg="#0f1115", bg2="#0b0c0f", glow="rgba(60,45,220,0.10)",
+    name="dark", dark=True, bg="#0f1115", bg2="#0b0c0f", glow="rgba(47,127,240,0.07)",
     fg="#f4f6f9", muted="#8b94a3", card="#181b20", card_line="#23272e", bar="#14171b",
     line="#23272e", hover="#1f2329", field="#1b1f25",
     chip_ok_bg="rgba(52,199,89,0.13)", chip_ok_fg="#5fd37f",
@@ -65,7 +65,7 @@ DARK = Palette(
 )
 
 LIGHT = Palette(
-    name="light", dark=False, bg="#e9edf2", bg2="#e6e9f0", glow="rgba(26,14,156,0.07)",
+    name="light", dark=False, bg="#e9edf2", bg2="#e6e9f0", glow="rgba(42,86,198,0.06)",
     fg="#0b1b33", muted="#5f6f85", card="#f9fafc", card_line="#dbe1e9", bar="#f4f6f9",
     line="#d6dde6", hover="#eef2f7", field="#ffffff",
     chip_ok_bg="#e2f5e7", chip_ok_fg="#1f7a3a",
@@ -190,7 +190,7 @@ QPushButton {{
 QPushButton:hover {{ background: {P.hover}; }}
 QPushButton:disabled {{ color: {P.muted}; }}
 QPushButton#primary {{ background: {ACCENT}; color: #ffffff; border: none; }}
-QPushButton#primary:hover {{ background: #2a1cb8; }}
+QPushButton#primary:hover {{ background: #3566d6; }}
 QPushButton#primary:disabled {{ background: {P.chip_na_bg}; color: {P.muted}; }}
 QPushButton#link {{ border: none; padding: 4px 6px; color: {P.muted}; font-weight: 500; }}
 QPushButton#link:hover {{ color: {P.fg}; background: transparent; }}
@@ -290,18 +290,18 @@ def apply_palette(app) -> None:  # kept for older callers
 
 def accent_text() -> str:
     """The accent for text and outlines: the brand blue, lightened on dark backgrounds."""
-    return ACCENT_LIGHT if P.dark else ACCENT
+    return ACCENT
 
 
 def accent_tint() -> str:
     """Faint background in the accent hue, for selected pills and chips."""
-    return "rgba(110,100,240,0.20)" if P.dark else "#e7e5f8"
+    return "rgba(70,120,240,0.18)" if P.dark else "#e3eaf9"
 
 
 def chip_colors(state_value: str) -> tuple[str, str]:
     """(background, text) for a status chip."""
     if state_value == "update":  # tinted, not filled, so it doesn't read as a button
-        return accent_tint(), accent_text()
+        return accent_tint(), ACCENT_LIGHT if P.dark else ACCENT
     if state_value == "ok":
         return P.chip_ok_bg, P.chip_ok_fg
     if state_value == "failed":
