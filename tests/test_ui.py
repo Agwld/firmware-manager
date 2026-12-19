@@ -19,7 +19,7 @@ def window(qtbot, tmp_path, monkeypatch):
     from firmware_manager.ui.state import AppState
 
     monkeypatch.setattr(state_mod.AppState, "refresh_releases", lambda self, board_id=None: None)
-    st = AppState(settings=Settings(backend="simulated"), history=History(tmp_path / "h.db"),
+    st = AppState(settings=Settings(backend="simulated", state_repo=""), history=History(tmp_path / "h.db"),
                   suites=SuiteStore(tmp_path / "s.json"), boards=load_boards())
     st.releases["vcu"] = parse_releases([{
         "tag_name": "v1.0.0", "name": "First", "published_at": "2026-01-01T00:00:00Z", "body": "notes",
@@ -182,3 +182,24 @@ def test_cards_grow_with_the_window(window, qtbot):
     w0 = window.home.rail.cards[0].width()
     window.resize(2200, 1350)
     qtbot.waitUntil(lambda: window.home.rail.cards[0].width() > w0 * 1.4)
+
+
+def test_shared_repo_only_in_developer_settings(window):
+    from firmware_manager.ui.dialogs import SettingsDialog
+
+    dlg = SettingsDialog(window.state.settings, window)
+    dlg.show()
+    assert not dlg.state_repo.isVisible()
+    assert dlg.sign_in_btn.text() == "Sign in to GitHub to sync"
+    dlg._toggle_dev()
+    assert dlg.state_repo.isVisible()
+
+
+def test_default_shared_repo(tmp_path, monkeypatch):
+    from firmware_manager.config import DEFAULT_STATE_REPO
+
+    monkeypatch.setenv("SUFST_FM_HOME", str(tmp_path))
+    p = Settings.path()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text('{"state_repo": ""}')
+    assert Settings.load().state_repo == DEFAULT_STATE_REPO

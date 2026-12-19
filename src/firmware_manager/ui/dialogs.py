@@ -125,17 +125,14 @@ class SettingsDialog(Sheet):
         self.add(conn)
 
         # team --------------------------------------------------------------
-        team = Section("Team sync", "Keeps boards, firmware packages and flash history the same on every PC.")
-        self.state_repo = QLineEdit(settings.state_repo)
-        self.state_repo.setPlaceholderText("owner/repo, blank to keep everything on this PC")
-        team.row("repo", "Shared repo", self.state_repo)
+        team = Section("GitHub")
         self.account = QWidget()
         ah = QHBoxLayout(self.account)
         ah.setContentsMargins(0, 0, 0, 0)
         ah.setSpacing(10)
         self.account_lbl = QLabel()
         ah.addWidget(self.account_lbl)
-        self.sign_in_btn = QPushButton("Sign in to GitHub")
+        self.sign_in_btn = QPushButton("Sign in to GitHub to sync")
         self.sign_in_btn.setCursor(Qt.PointingHandCursor)
         self.sign_in_btn.clicked.connect(self._sign_in)
         ah.addWidget(self.sign_in_btn)
@@ -144,11 +141,22 @@ class SettingsDialog(Sheet):
         self.sign_out_btn.clicked.connect(self._sign_out)
         ah.addWidget(self.sign_out_btn)
         ah.addStretch()
-        team.row("account", "GitHub", self.account)
+        team.full(self.account)
         self.prerelease = QCheckBox("Show pre-releases")
         self.prerelease.setChecked(settings.include_prereleases)
         team.full(self.prerelease)
         self.add(team)
+
+        # developer (hidden; Ctrl+Shift+D) -----------------------------------
+        dev = self.dev = Section("Developer")
+        self.state_repo = QLineEdit(settings.state_repo)
+        self.state_repo.setPlaceholderText("owner/repo, blank to keep everything on this PC")
+        dev.row("repo", "Shared repo", self.state_repo, "Where boards, packages and flash history are synced.")
+        self.add(dev)
+        dev.setVisible(settings.developer)
+        from PySide6.QtGui import QKeySequence, QShortcut
+
+        QShortcut(QKeySequence("Ctrl+Shift+D"), self, self._toggle_dev)
 
         data = self.button("Open data folder", lambda: QDesktopServices.openUrl(
             QUrl.fromLocalFile(str(user_data_dir()))), left=True)
@@ -158,6 +166,10 @@ class SettingsDialog(Sheet):
         self.button("Save", self.accept, primary=True)
         self._show_account()
         self._refresh()
+
+    def _toggle_dev(self) -> None:
+        self.dev.setVisible(not self.dev.isVisible())
+        self.adjustSize()
 
     # GitHub account ------------------------------------------------------
     def _show_account(self) -> None:
@@ -189,12 +201,12 @@ class SettingsDialog(Sheet):
 
         def done(result):
             self.sign_in_btn.setEnabled(True)
-            self.sign_in_btn.setText("Sign in to GitHub")
+            self.sign_in_btn.setText("Sign in to GitHub to sync")
             self._signed_in(*result)
 
         def failed(exc):
             self.sign_in_btn.setEnabled(True)
-            self.sign_in_btn.setText("Sign in to GitHub")
+            self.sign_in_btn.setText("Sign in to GitHub to sync")
             notify(self, "Couldn't sign in", str(exc), "error")
 
         job.signals.done.connect(done)
@@ -234,6 +246,7 @@ class SettingsDialog(Sheet):
         s.net_port = self.net_port.value()
         s.ota_kind = self.ota_kind.value
         s.include_prereleases = self.prerelease.isChecked()
+        s.developer = self.dev.isVisible()
         s.state_repo = _repo_from_text(self.state_repo.text()) if self.state_repo.text().strip() else ""
         s.save()
         return s

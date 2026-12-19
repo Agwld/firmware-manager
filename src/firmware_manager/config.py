@@ -221,6 +221,10 @@ BACKENDS = [
 ]
 
 
+# The team's shared state repo. Only changeable in developer settings.
+DEFAULT_STATE_REPO = "Agwld/sufst-car-state"
+
+
 @dataclass
 class Settings:
     backend: str = "libopenblt"
@@ -236,7 +240,8 @@ class Settings:
     github_user: str = ""   # login of the signed-in account, for display
     openblt_dir: str = ""  # folder holding libopenblt.dll; blank = bundled with the app
     include_prereleases: bool = True
-    state_repo: str = ""      # shared state repo, owner/name; blank = this PC only
+    state_repo: str = DEFAULT_STATE_REPO  # shared state repo, owner/name; blank = this PC only
+    developer: bool = False   # shows developer settings (shared repo); toggle with Ctrl+Shift+D
     state_branch: str = "main"
     timeout_t4_ms: int = 10000
     theme: str = "dark"  # "dark" or "light"
@@ -258,6 +263,8 @@ class Settings:
         known = {k: v for k, v in raw.items() if k in cls.__dataclass_fields__}
         if known.get("backend") not in dict(BACKENDS):
             known["backend"] = "libopenblt"   # e.g. the removed BootCommander backend
+        if not known.get("developer") and not known.get("state_repo"):
+            known["state_repo"] = DEFAULT_STATE_REPO  # only developers can turn sharing off or point elsewhere
         return cls(**known)
 
     def save(self) -> None:
