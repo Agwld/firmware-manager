@@ -305,6 +305,6 @@ def test_vault_intro_opens_and_goes_away(window, qtbot):
     assert v._phase() == (0.0, 0.0, 1.0)
     v.set_time(TOTAL)
     assert v._phase() == (1.0, 1.0, 0.0)
+    v.deleteLater()
     window.play_intro()
-    qtbot.waitUntil(lambda: not window.centralWidget().findChildren(VaultIntro, options=Qt.FindDirectChildrenOnly)
-                    or all(not x.anim.state() for x in window.centralWidget().findChildren(VaultIntro)), timeout=5000)
+    qtbot.waitUntil(lambda: not window.centralWidget().findChildren(VaultIntro), timeout=5000)
