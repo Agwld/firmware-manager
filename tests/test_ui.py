@@ -152,7 +152,7 @@ def test_github_account_row(window, monkeypatch):
     dlg.show()
     assert dlg.sign_in_btn.isVisible() and not dlg.sign_out_btn.isVisible()
     dlg._signed_in("tok", "adam")
-    assert "@adam" in dlg.account_lbl.text() and dlg.sign_out_btn.isVisible()
+    assert dlg.account_lbl.text() == "@adam" and dlg.sign_out_btn.isVisible()
     assert not dlg.sign_in_btn.isVisible()
     dlg._sign_out()
     assert window.state.settings.github_token == "" and dlg.sign_in_btn.isVisible()
@@ -190,8 +190,11 @@ def test_shared_repo_only_in_developer_settings(window):
     dlg = SettingsDialog(window.state.settings, window)
     dlg.show()
     assert not dlg.state_repo.isVisible()
-    assert dlg.sign_in_btn.text() == "Sign in to GitHub to sync"
-    dlg._toggle_dev()
+    assert dlg.account_sub.text() == "Sign in to GitHub to sync"
+    for _ in range(19):
+        dlg.version_btn.click()
+    assert not dlg.state_repo.isVisible() and "1 more" in dlg.version_btn.text()
+    dlg.version_btn.click()
     assert dlg.state_repo.isVisible()
 
 

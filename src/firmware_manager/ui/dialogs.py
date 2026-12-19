@@ -125,14 +125,24 @@ class SettingsDialog(Sheet):
         self.add(conn)
 
         # team --------------------------------------------------------------
-        team = Section("GitHub")
+        team = Section()
         self.account = QWidget()
         ah = QHBoxLayout(self.account)
-        ah.setContentsMargins(0, 0, 0, 0)
-        ah.setSpacing(10)
+        ah.setContentsMargins(0, 2, 0, 2)
+        ah.setSpacing(14)
+        self.mark = GitHubMark()
+        ah.addWidget(self.mark)
+        who = QVBoxLayout()
+        who.setSpacing(1)
         self.account_lbl = QLabel()
-        ah.addWidget(self.account_lbl)
-        self.sign_in_btn = QPushButton("Sign in to GitHub to sync")
+        self.account_lbl.setStyleSheet("font-weight:600; font-size:11pt;")
+        self.account_sub = QLabel()
+        self.account_sub.setObjectName("muted")
+        who.addWidget(self.account_lbl)
+        who.addWidget(self.account_sub)
+        ah.addLayout(who, 1)
+        self.sign_in_btn = QPushButton("Sign in")
+        self.sign_in_btn.setObjectName("primary")
         self.sign_in_btn.setCursor(Qt.PointingHandCursor)
         self.sign_in_btn.clicked.connect(self._sign_in)
         ah.addWidget(self.sign_in_btn)
@@ -140,32 +150,52 @@ class SettingsDialog(Sheet):
         self.sign_out_btn.setCursor(Qt.PointingHandCursor)
         self.sign_out_btn.clicked.connect(self._sign_out)
         ah.addWidget(self.sign_out_btn)
-        ah.addStretch()
         team.full(self.account)
-        self.prerelease = QCheckBox("Show pre-releases")
-        self.prerelease.setChecked(settings.include_prereleases)
-        team.full(self.prerelease)
         self.add(team)
 
-        # developer (hidden; Ctrl+Shift+D) -----------------------------------
+        rel = Section()
+        self.prerelease = QCheckBox("Show pre-releases")
+        self.prerelease.setChecked(settings.include_prereleases)
+        rel.full(self.prerelease)
+        self.add(rel)
+
+        # developer (hidden; click the version 20 times) ---------------------
         dev = self.dev = Section("Developer")
         self.state_repo = QLineEdit(settings.state_repo)
         self.state_repo.setPlaceholderText("owner/repo, blank to keep everything on this PC")
         dev.row("repo", "Shared repo", self.state_repo, "Where boards, packages and flash history are synced.")
         self.add(dev)
         dev.setVisible(settings.developer)
-        from PySide6.QtGui import QKeySequence, QShortcut
-
-        QShortcut(QKeySequence("Ctrl+Shift+D"), self, self._toggle_dev)
 
         data = self.button("Open data folder", lambda: QDesktopServices.openUrl(
             QUrl.fromLocalFile(str(user_data_dir()))), left=True)
         data.setObjectName("rowLink")
+        from .. import __version__
+
+        self.version_btn = self.button(f"Version {__version__}", self._version_clicked, left=True)
+        self.version_btn.setObjectName("rowLink")
+        self.version_btn.setCursor(Qt.ArrowCursor)
+        self._taps = 0
 
         self.button("Cancel", self.reject)
         self.button("Save", self.accept, primary=True)
         self._show_account()
         self._refresh()
+
+    DEV_TAPS = 20
+
+    def _version_clicked(self) -> None:
+        """Clicking the version number 20 times turns developer settings on or off."""
+        from .. import __version__
+
+        self._taps += 1
+        left = self.DEV_TAPS - self._taps
+        if left <= 0:
+            self._taps = 0
+            self._toggle_dev()
+            self.version_btn.setText(f"Version {__version__}")
+        elif left <= 5:
+            self.version_btn.setText(f"{left} more to {'hide' if self.dev.isVisible() else 'show'} developer settings")
 
     def _toggle_dev(self) -> None:
         self.dev.setVisible(not self.dev.isVisible())
@@ -175,8 +205,10 @@ class SettingsDialog(Sheet):
     def _show_account(self) -> None:
         signed_in = bool(self.s.github_token)
         user = self.s.github_user
-        self.account_lbl.setText((f"Signed in as <b>@{user}</b>" if user else "Signed in") if signed_in else "")
-        self.account_lbl.setVisible(signed_in)
+        self.account_lbl.setText((f"@{user}" if user else "GitHub") if signed_in else "GitHub")
+        self.account_sub.setText("Signed in, syncing with the team" if signed_in else "Sign in to GitHub to sync")
+        self.mark.user = user if signed_in else ""
+        self.mark.update()
         self.sign_in_btn.setVisible(not signed_in)
         self.sign_out_btn.setVisible(signed_in)
 
@@ -201,12 +233,12 @@ class SettingsDialog(Sheet):
 
         def done(result):
             self.sign_in_btn.setEnabled(True)
-            self.sign_in_btn.setText("Sign in to GitHub to sync")
+            self.sign_in_btn.setText("Sign in")
             self._signed_in(*result)
 
         def failed(exc):
             self.sign_in_btn.setEnabled(True)
-            self.sign_in_btn.setText("Sign in to GitHub to sync")
+            self.sign_in_btn.setText("Sign in")
             notify(self, "Couldn't sign in", str(exc), "error")
 
         job.signals.done.connect(done)
@@ -250,6 +282,45 @@ class SettingsDialog(Sheet):
         s.state_repo = _repo_from_text(self.state_repo.text()) if self.state_repo.text().strip() else ""
         s.save()
         return s
+
+
+class GitHubMark(QWidget):
+    """GitHub logo when signed out; the user's initial in an accent circle when signed in."""
+
+    PATH = ("M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37"
+            "-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87"
+            ".87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08"
+            "-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16"
+            " 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01"
+            " 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z")
+
+    def __init__(self):
+        super().__init__()
+        self.setFixedSize(40, 40)
+        self.user = ""
+
+    def paintEvent(self, _e):
+        from PySide6.QtCore import QByteArray
+        from PySide6.QtSvg import QSvgRenderer
+
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        r = QRectF(self.rect())
+        if self.user:
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(theme.ACCENT))
+            p.drawEllipse(r)
+            f = p.font()
+            f.setPointSizeF(13)
+            f.setBold(True)
+            p.setFont(f)
+            p.setPen(QColor("#ffffff"))
+            p.drawText(r, Qt.AlignCenter, self.user[0].upper())
+        else:
+            svg = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path fill="{theme.P.fg}" '
+                   f'd="{self.PATH}"/></svg>')
+            QSvgRenderer(QByteArray(svg.encode())).render(p, r.adjusted(4, 4, -4, -4))
+        p.end()
 
 
 class SignInSheet(Sheet):
