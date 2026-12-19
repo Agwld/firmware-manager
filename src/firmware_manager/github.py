@@ -208,11 +208,12 @@ class GitHubClient:
         """
         cache = cache_dir() / repo.replace("/", "__") / _safe(release.tag)
         cache.mkdir(parents=True, exist_ok=True)
-        target = cache / _safe(asset.name)
-        if not (target.exists() and target.stat().st_size == asset.size):
+        artifact = "/actions/artifacts/" in asset.download_url   # a CI artifact always comes zipped
+        target = cache / (_safe(asset.name) + (".zip" if artifact else ""))
+        if not (target.exists() and (artifact or target.stat().st_size == asset.size)):
             resp = self.session.get(
                 asset.download_url,
-                headers={"Accept": "application/octet-stream"},
+                headers={"Accept": "application/vnd.github+json" if artifact else "application/octet-stream"},
                 stream=True,
                 timeout=self.timeout,
             )
