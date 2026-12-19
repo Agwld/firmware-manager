@@ -206,7 +206,7 @@ class SettingsDialog(Sheet):
         signed_in = bool(self.s.github_token)
         user = self.s.github_user
         self.account_lbl.setText((f"@{user}" if user else "GitHub") if signed_in else "GitHub")
-        self.account_sub.setText("Signed in, syncing with the team" if signed_in else "Sign in to GitHub to sync")
+        self.account_sub.setText("Signed in" if signed_in else "Sign in to GitHub to sync")
         self.mark.user = user if signed_in else ""
         self.mark.update()
         self.sign_in_btn.setVisible(not signed_in)
