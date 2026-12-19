@@ -53,13 +53,13 @@ def test_open_board_and_flash_local_file(window, qtbot, srec, monkeypatch):
 
     fw = srec()
     monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *a, **k: (str(fw), ""))
-    monkeypatch.setattr(page, "_confirm", lambda *a: True)
+    monkeypatch.setattr(page, "_confirm", lambda *a, **k: True)
     monkeypatch.setattr("firmware_manager.ui.board_page.notify", lambda *a, **k: None)
     page._flash_local()
     qtbot.waitUntil(lambda: page.run is None, timeout=20000)
     cur = window.state.history.current("vcu")
     assert cur and cur.tag == f"local:{Path(fw).name}"
-    assert "local" in page.pill.text().lower()
+    assert page.pill.text() == "Unknown source"  # no repo next to it, matches no CI build
     assert window.home.recent.grid.count() == 6  # one row in Recent flashes
 
 
@@ -295,40 +295,51 @@ def test_tools_and_libraries_page(window):
 
 
 
-def test_trackside_local_build(window, qtbot, srec, monkeypatch, tmp_path):
+
+def test_trackside_local_build(window, qtbot, monkeypatch, tmp_path):
     import subprocess
+    from dataclasses import replace
 
     from PySide6.QtWidgets import QFileDialog
+
+    from firmware_manager.image import hash_file, write_srec
 
     repo = tmp_path / "vcu-src"
     repo.mkdir()
     for args in (("init", "-q", "-b", "main"), ("config", "user.email", "t@e"), ("config", "user.name", "t")):
         subprocess.run(["git", "-C", str(repo), *args], check=True)
     (repo / "main.c").write_text("x\n")
+    (repo / ".gitignore").write_text("*.srec\n")
     subprocess.run(["git", "-C", str(repo), "add", "."], check=True)
     subprocess.run(["git", "-C", str(repo), "commit", "-qm", "c"], check=True)
     sha = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
-    fw = srec()
-    image = repo / "VCU.srec"
-    image.write_bytes(fw.read_bytes())
+    image = write_srec([(0x08010000, bytes(range(256)) * 8)], repo / "VCU.srec")
 
     window.open_board("vcu")
     page = window.page
     monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *a, **k: (str(image), ""))
-    monkeypatch.setattr(page, "_confirm", lambda *a: True)
+    monkeypatch.setattr(page, "_confirm", lambda *a, **k: True)
+    page._note = ""
     monkeypatch.setattr("firmware_manager.ui.board_page.notify", lambda *a, **k: None)
     page._flash_local()
     qtbot.waitUntil(lambda: page.run is None, timeout=20000)
     st = window.state
     cur = st.history.current("vcu")
     assert cur.tag == f"local:{sha[:7]}" and sha in cur.build
-    assert window.home.tiles["vcu"].chip() == ("Local build", "local")
-    assert f"{sha[:7]}</span>" in page.current_lbl.text() and "from main" in page.current_lbl.text()
-    assert page.pill.text() == "Local build"
+    assert window.home.tiles["vcu"].chip() == ("Local build", "local")   # CI hasn't built it yet
+    assert f"{sha[:7]}</span>" in page.current_lbl.text() and "on main" in page.current_lbl.text()
 
-    # the commit gets tagged v1.1.0 later: shown as that release, no reflash needed
+    # CI builds the same commit: identical image, so it takes the build's name
     rel = st.releases["vcu"][0]
-    from dataclasses import replace
-    st.releases["vcu"] = [replace(rel, tag="v1.1.0", commit=sha)]
+    build = replace(rel, tag="19/12/26-1", date_name="19/12/26-1", kind="build", commit=sha,
+                    hashes={"VCU.srec": hash_file(image)})
+    st.releases["vcu"] = [build]
+    assert st.version_on_car("vcu") == "19/12/26-1"
+    # ...and once tagged, the tag
+    st.releases["vcu"] = [replace(build, tag="v1.1.0", kind="release")]
     assert st.version_on_car("vcu") == "v1.1.0"
     assert window.home.tiles["vcu"].chip() == ("Current", "ok")
+
+    # had CI produced a different binary, it would stay a local build, marked untrackable
+    st.releases["vcu"] = [replace(build, hashes={"VCU.srec": "0" * 64})]
+    assert window.home.tiles["vcu"].chip() == ("Untrackable build", "local")

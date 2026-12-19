@@ -15,6 +15,8 @@ from .config import user_data_dir
 
 API = "https://api.github.com"
 _EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
+BUILD_WORKFLOW = "firmware.yml"   # the per-commit CI workflow (see docs/ci/)
+HASH_SEP = "--"                   # artifact name: "<file>--<image hash>", e.g. "VCU.srec--3fa2…"
 
 
 @dataclass
@@ -36,6 +38,18 @@ class Release:
     html_url: str
     assets: list[Asset] = field(default_factory=list)
     commit: str = ""   # sha the tag points at (filled from the tags API), for matching local builds
+    kind: str = "release"            # "release" (a GitHub release) or "build" (a CI build of a commit)
+    date_name: str = ""              # "19/12/26-2": the 2nd CI build that day (display only, never a file name)
+    message: str = ""                # commit message (first line)
+    author: str = ""
+    branch: str = ""
+    hashes: dict = field(default_factory=dict)   # file name -> image hash (see image.py), from CI
+
+    @property
+    def tooltip(self) -> str:
+        bits = [x for x in (self.commit[:7], self.message) if x]
+        who = " · ".join(x for x in (self.author, self.branch) if x)
+        return "  ".join(bits) + (f"\n{who}" if who else "")
 
     def pick_asset(self, pattern: str) -> Asset | None:
         """The asset to flash: one matching `pattern`, else a .srec, else a .zip."""
@@ -135,6 +149,58 @@ class GitHubClient:
             releases = [r for r in releases if not r.prerelease]
         return releases
 
+    def _get_json(self, url: str):
+        resp = self.session.get(url, timeout=self.timeout)
+        if not resp.ok:
+            raise GitHubError(f"GitHub returned {resp.status_code}: {resp.text[:200]}")
+        return resp.json()
+
+    def list_builds(self, repo: str, workflow: str = BUILD_WORKFLOW, pages: int = 3) -> list[Release]:
+        """CI builds of every commit (see parse_builds). [] if the repo has no such workflow yet."""
+        runs, complete = [], True
+        for page in range(1, pages + 1):
+            resp = self.session.get(f"{API}/repos/{repo}/actions/workflows/{workflow}/runs"
+                                    f"?status=success&per_page=100&page={page}", timeout=self.timeout)
+            if resp.status_code == 404:
+                return []
+            if not resp.ok:
+                raise GitHubError(f"{repo}: GitHub returned {resp.status_code} for builds")
+            batch = resp.json().get("workflow_runs", [])
+            runs += batch
+            if len(batch) < 100:
+                break
+        else:
+            complete = False
+        artifacts = []
+        for page in range(1, pages + 1):
+            batch = self._get_json(f"{API}/repos/{repo}/actions/artifacts?per_page=100&page={page}").get(
+                "artifacts", [])
+            artifacts += batch
+            if len(batch) < 100:
+                break
+        return parse_builds(runs, artifacts, complete)
+
+    def create_release(self, repo: str, build: Release, tag: str, files: list[tuple[str, Path]]) -> dict:
+        """Tag a CI build's commit as a release and attach its firmware files."""
+        resp = self.session.post(f"{API}/repos/{repo}/releases", timeout=self.timeout, json={
+            "tag_name": tag, "target_commitish": build.commit, "name": tag,
+            "body": build.message, "prerelease": False,
+        })
+        if resp.status_code == 422:
+            raise GitHubError(f"{tag} already exists in {repo}. Pick another name.")
+        if resp.status_code in (401, 403, 404):
+            raise GitHubError(f"Your GitHub account can't create releases in {repo}.")
+        if not resp.ok:
+            raise GitHubError(f"GitHub returned {resp.status_code}: {resp.text[:200]}")
+        rel = resp.json()
+        upload = rel["upload_url"].split("{")[0]
+        for name, path in files:
+            up = self.session.post(upload, params={"name": name}, data=Path(path).read_bytes(),
+                                   headers={"Content-Type": "application/octet-stream"}, timeout=60)
+            if not up.ok:
+                raise GitHubError(f"Release {tag} was created but uploading {name} failed ({up.status_code}).")
+        return rel
+
     def download(self, repo: str, release: Release, asset: Asset, progress=None) -> Path:
         """Download an asset into the cache (once) and return a path to a flashable file.
 
@@ -166,11 +232,82 @@ class GitHubClient:
         return target
 
 
+def _london(dt: datetime) -> datetime:
+    try:
+        from zoneinfo import ZoneInfo
+        return dt.astimezone(ZoneInfo("Europe/London"))
+    except Exception:  # no tz database: UTC is close enough and the same on every PC
+        return dt.astimezone(timezone.utc)
+
+
+def parse_builds(runs: list[dict], artifacts: list[dict], complete: bool = True) -> list[Release]:
+    """One build per commit from successful CI runs, named by date: "19/12/26-2" is the
+    second build of 19 Dec 2026 (UK time), counted in run order so every PC agrees."""
+    files: dict[int, list[tuple[str, str, int, int]]] = {}
+    for a in artifacts:
+        name, run_id = a.get("name", ""), (a.get("workflow_run") or {}).get("id")
+        if a.get("expired") or HASH_SEP not in name or run_id is None:
+            continue
+        fname, digest = name.rsplit(HASH_SEP, 1)
+        files.setdefault(run_id, []).append((fname, digest, int(a.get("id", 0)), int(a.get("size_in_bytes", 0))))
+    seen, ordered = set(), []
+    for r in sorted(runs, key=lambda r: r.get("run_number", 0)):
+        if r.get("conclusion") != "success" or r.get("head_sha") in seen:
+            continue
+        seen.add(r.get("head_sha"))
+        ordered.append(r)
+    per_day: dict[str, int] = {}
+    builds = []
+    for r in ordered:
+        when = _parse_time(r.get("created_at")) or _EPOCH
+        day = _london(when).strftime("%d/%m/%y")
+        per_day[day] = per_day.get(day, 0) + 1
+        head = r.get("head_commit") or {}
+        message = (head.get("message") or r.get("display_title") or "").splitlines()[0] if (
+            head.get("message") or r.get("display_title")) else ""
+        name = f"{day}-{per_day[day]}"
+        repo = (r.get("repository") or {}).get("full_name", "")
+        assets = [Asset(f, size, f"{API}/repos/{repo}/actions/artifacts/{aid}/zip", "")
+                  for f, _d, aid, size in files.get(r.get("id"), [])]
+        builds.append(Release(
+            tag=name, name=name, published_at=when, prerelease=False, draft=False, body=message,
+            html_url=r.get("html_url", ""), assets=assets, commit=r.get("head_sha", ""), kind="build",
+            date_name=name, message=message, branch=r.get("head_branch", ""),
+            author=(head.get("author") or {}).get("name", "") or (r.get("actor") or {}).get("login", ""),
+            hashes={f: d for f, d, _a, _s in files.get(r.get("id"), [])},
+        ))
+    if not complete and builds:   # the oldest day may be cut off by paging: its numbers can't be trusted
+        oldest = builds[0].date_name.split("-")[0]
+        builds = [b for b in builds if b.date_name.split("-")[0] != oldest]
+    builds.reverse()   # newest first
+    return builds
+
+
+def merge_builds(releases: list[Release], builds: list[Release]) -> list[Release]:
+    """Releases and CI builds in one list, newest first. A build whose commit has a release
+    shows under the release's tag (with the build's hashes and details kept)."""
+    by_commit = {b.commit: b for b in builds if b.commit}
+    out = []
+    used = set()
+    for r in releases:
+        b = by_commit.get(r.commit) if r.commit else None
+        if b:
+            used.add(b.commit)
+            r.date_name, r.message, r.author, r.branch = b.date_name, b.message, b.author, b.branch
+            r.hashes = {**b.hashes, **r.hashes}
+            if not r.pick_asset("*.srec"):
+                r.assets = r.assets + b.assets
+        out.append(r)
+    out += [b for b in builds if b.commit not in used]
+    out.sort(key=lambda r: r.published_at or _EPOCH, reverse=True)
+    return out
+
+
 def extract_srec(zip_path: Path) -> Path:
     with zipfile.ZipFile(zip_path) as z:
-        names = [n for n in z.namelist() if n.lower().endswith((".srec", ".s19", ".s37"))]
+        names = [n for n in z.namelist() if n.lower().endswith((".srec", ".s19", ".s37", ".hex", ".elf"))]
         if not names:
-            raise GitHubError(f"{zip_path.name} has no .srec file inside")
+            raise GitHubError(f"{zip_path.name} has no firmware file inside")
         name = sorted(names, key=len)[0]
         out = zip_path.with_name(zip_path.stem + "__" + _safe(Path(name).name))
         out.write_bytes(z.read(name))

@@ -11,7 +11,7 @@ from PySide6.QtCore import QObject, QRunnable, Signal
 
 from ..config import Board, Settings
 from ..flasher import FlashCancelled, FlashError, FlashJob, NotConnected, make_flasher
-from ..github import Asset, GitHubClient, Release
+from ..github import Asset, GitHubClient, Release, merge_builds
 from ..history import History, sha256_file
 
 
@@ -30,7 +30,11 @@ class ReleasesJob(QRunnable):
         try:
             gh = GitHubClient(self.settings.github_token)
             rel = gh.list_releases(self.board.repo, self.settings.include_prereleases)
-            self.signals.done.emit(self.board.id, rel)
+            try:   # CI builds of every commit; a repo without the workflow just has none
+                builds = gh.list_builds(self.board.repo)
+            except Exception:
+                builds = []
+            self.signals.done.emit(self.board.id, merge_builds(rel, builds))
         except Exception as exc:  # network errors, bad token, ...
             self.signals.failed.emit(self.board.id, str(exc))
 
@@ -46,9 +50,10 @@ class FlashRun(QRunnable):
 
     def __init__(self, board: Board, settings: Settings, history: History,
                  release: Release | None = None, asset: Asset | None = None,
-                 local_file: Path | None = None, build=None):
+                 local_file: Path | None = None, build=None, tag: str | None = None):
         super().__init__()
-        self.build = build  # LocalBuild for a trackside build from a git repo
+        self.build = build  # LocalBuild provenance (see localbuild.py); made for CI builds too
+        self.tag = tag      # name to record, when the caller already knows it
         self.board, self.settings, self.history = board, settings, history
         self.release, self.asset, self.local_file = release, asset, local_file
         self.signals = FlashSignals()
@@ -71,7 +76,9 @@ class FlashRun(QRunnable):
     # ------------------------------------------------------------------------
     def run(self) -> None:
         started = datetime.now(timezone.utc)
-        if self.release:
+        if self.tag:
+            tag = self.tag
+        elif self.release:
             tag = self.release.tag
         elif self.build and self.build.commit:
             tag = self.build.tag
@@ -90,6 +97,13 @@ class FlashRun(QRunnable):
                                  progress=lambda p: self.progress("Downloading", p))
             sha = sha256_file(fw)
             self.log(f"SHA-256 {sha}")
+            if self.release and self.release.commit and self.build is None:
+                from ..image import hash_file
+                from ..localbuild import LocalBuild
+                self.build = LocalBuild("ci", self.release.commit, self.release.branch, image=hash_file(fw))
+            from ..image import as_srec
+            from ..github import cache_dir
+            fw = as_srec(fw, cache_dir() / "converted")   # .hex / .elf -> .srec for the bootloader
             flasher = make_flasher(self.settings)
             flasher.flash(FlashJob(self.board, fw, self.settings), self)
         except NotConnected as exc:
@@ -103,7 +117,7 @@ class FlashRun(QRunnable):
             self.log(traceback.format_exc())
             self._finish(False, f"Unexpected error: {exc}", tag, asset_name, sha, started)
         else:
-            what = self.build.describe() if self.build and self.build.commit else tag
+            what = self.build.describe() if self.build and self.build.source == "local" else tag
             self._finish(True, f"{self.board.name} is now running {what}", tag, asset_name, sha, started)
 
     def _finish(self, ok, msg, tag, asset, sha, started) -> None:
@@ -111,7 +125,7 @@ class FlashRun(QRunnable):
             try:
                 self.history.record(self.board.id, tag, asset, sha, self.settings.transport,
                                     self.settings.backend, ok, msg, started,
-                                    self.build.dumps() if self.build and self.build.commit else "")
+                                    self.build.dumps() if self.build else "")
             except Exception as exc:
                 msg += f" (could not save history: {exc})"
         self.log(("OK: " if ok else "FAILED: ") + msg)

@@ -219,6 +219,14 @@ class AppState(QObject):
         self._run(lambda: repo.push_file(key, path, text, message),
                   lambda _r: self.message.emit(f"Shared {path} updated"), failed)
 
+    def save_binary(self, image_hash: str, path) -> None:
+        """Keep a file of unknown source in the shared repo, so the exact image is never lost."""
+        if not self.shared:
+            return
+        repo = self._repo()
+        self._run(lambda: repo.save_binary(image_hash, path), lambda _r: None,
+                  lambda exc: self.message.emit(f"Could not save the firmware file to the shared repo: {exc}"))
+
     # releases ----------------------------------------------------------------
     def refresh_releases(self, board_id: str | None = None) -> None:
         targets = [self.board(board_id)] if board_id else list(self.boards)
@@ -317,26 +325,44 @@ class AppState(QObject):
             return "offline"
         return "unknown"
 
+    def describe(self, rec) -> tuple[str, str, str]:
+        """(name, hover text, state) for a recorded flash, resolved against the builds we know
+        now: a CI build tagged since shows its tag, a clean local build that matches CI's build
+        of its commit shows that build. state: "" / "ci" / "modified" / "pending" /
+        "untrackable" / "unknown"."""
+        from ..localbuild import LABELS, LocalBuild, explain, resolve
+
+        build = LocalBuild.loads(rec.build)
+        state, rel = resolve(build, self.releases.get(rec.board_id))
+        if rel is not None:
+            return rel.tag, getattr(rel, "tooltip", ""), state
+        if state in LABELS:
+            return LABELS[state], explain(state, build), state
+        if rec.tag.startswith("local:"):
+            return "file " + rec.tag[len("local:"):], "", "unknown"
+        return rec.tag, "", state
+
     def current(self, board_id: str):
-        """The last successful flash. A clean local build whose commit has since been tagged is
-        shown as that release (the record keeps that it was flashed as a local build)."""
+        """The last successful flash, with its tag replaced by what it resolves to now
+        (see describe). Unresolved local builds keep their "local:" tag."""
         from dataclasses import replace
 
-        from ..localbuild import LocalBuild, promotes_to
-
         cur = self.history.current(board_id)
-        if cur and cur.tag.startswith("local:"):
-            rel = promotes_to(LocalBuild.loads(cur.build), self.releases.get(board_id))
-            if rel:
-                return replace(cur, tag=rel.tag)
+        if not cur:
+            return None
+        name, _tip, state = self.describe(cur)
+        if state == "ci" and name != cur.tag:
+            return replace(cur, tag=name)
         return cur
 
-    def local_build(self, board_id: str):
-        """LocalBuild of the last successful flash if it was a trackside build, else None."""
-        from ..localbuild import LocalBuild
-
+    def local_state(self, board_id: str) -> str:
+        """Why the board isn't on a known build: "modified", "pending", "untrackable",
+        "unknown", or "" when it is (or nothing was recorded)."""
         cur = self.history.current(board_id)
-        return LocalBuild.loads(cur.build) if cur else None
+        if not cur:
+            return ""
+        _n, _t, state = self.describe(cur)
+        return "" if state in ("", "ci") and not cur.tag.startswith("local:") else (state or "unknown")
 
     def off_tool(self, board_id: str) -> bool:
         """The board runs something other than what the records say (e.g. flashed with an ST-Link)."""
@@ -347,10 +373,7 @@ class AppState(QObject):
         if not cur:
             return True
         if cur.tag.startswith("local:"):
-            build = self.local_build(board_id)
-            if build and build.commit and rep.commit:  # the board knows which commit it was built from
-                return not build.commit.startswith(rep.commit)
-            return False  # a local file: nothing to compare against
+            return False  # a local build: no version to compare against
         return not rep.matches(cur.tag)
 
     def version_on_car(self, board_id: str) -> str | None:

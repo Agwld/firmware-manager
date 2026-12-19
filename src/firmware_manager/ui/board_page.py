@@ -9,18 +9,19 @@ from PySide6.QtCore import Qt, Signal
 from PySide6.QtCore import QRectF
 from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import (
-    QAbstractItemView, QDialog, QFileDialog, QFrame, QHBoxLayout, QHeaderView, QLabel, QPlainTextEdit,
+    QAbstractItemView, QDialog, QFileDialog, QFrame, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QPlainTextEdit,
     QProgressBar, QPushButton, QStackedWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
 from ..config import KNOWN_CAN_DEVICES, TRANSPORTS
-from ..github import Release, version_key
-from ..localbuild import display_tag, flashed_locally_note, git_info
+from ..github import GitHubClient, Release, version_key
+from ..image import ImageError
+from ..localbuild import LocalBuild, inspect
 from ..status import latest_release
 from . import terms, theme
 from .home import ago, paint_board_art
 from .state import AppState
-from .sheet import SafetyBox, Sheet, notify
+from .sheet import SafetyBox, Section, Sheet, notify
 from .workers import FlashRun
 
 
@@ -127,10 +128,16 @@ class BoardPage(QWidget):
         self.flash_btn.setCursor(Qt.PointingHandCursor)
         self.flash_btn.clicked.connect(self._flash_selected)
         buttons.addWidget(self.flash_btn)
+        self._note = ""   # optional note typed when flashing a file of unknown source
         self.local_btn = QPushButton("Flash a local build")
         self.local_btn.setCursor(Qt.PointingHandCursor)
         self.local_btn.clicked.connect(self._flash_local)
         buttons.addWidget(self.local_btn)
+        self.tag_btn = QPushButton("Tag as release…")
+        self.tag_btn.setCursor(Qt.PointingHandCursor)
+        self.tag_btn.setToolTip("Give this build a name like v2.1 and publish it as a release on GitHub")
+        self.tag_btn.clicked.connect(self._tag_selected)
+        buttons.addWidget(self.tag_btn)
         self.cancel_btn = QPushButton("Cancel")
         self.cancel_btn.clicked.connect(self._cancel)
         self.cancel_btn.hide()
@@ -232,6 +239,7 @@ class BoardPage(QWidget):
         self.hist.setFocusPolicy(Qt.NoFocus)
         self.hist.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.hist.setSelectionMode(QAbstractItemView.NoSelection)
+        self.hist.cellDoubleClicked.connect(self._show_changes)
         self.pages.addWidget(self.hist)
         box.addWidget(self.pages, 1)
         outer.addWidget(self.list_box, 1)
@@ -298,11 +306,11 @@ class BoardPage(QWidget):
             return
         s = self.state.settings
         st = self.state.status(b.id)
-        cur = self.state.current(b.id)   # a tagged local build reads as its release
+        cur = self.state.current(b.id)   # resolved: a tagged build reads as its tag
         P = theme.P
         bg, fg = theme.chip_colors(st.state.value)
-        build = self.state.local_build(b.id)
-        self.pill.setText("Local build (modified)" if st.state.value == "local" and build and build.dirty
+        from ..localbuild import LABELS
+        self.pill.setText(LABELS.get(self.state.local_state(b.id), "Local build") if st.state.value == "local"
                           else st.label)
         self.pill.setStyleSheet(f"QLabel {{ background:{bg}; color:{fg}; border:1px solid transparent; "
                                 "border-radius:3px; padding:0 11px; font-size:9pt; font-weight:600; }")
@@ -316,15 +324,21 @@ class BoardPage(QWidget):
                     + "</span>")
             if self.state.off_tool(b.id):
                 text += (f"<span style='color:{theme.BAD}'> · not what the records say"
-                         f"{f' ({display_tag(cur.tag, cur.build)})' if cur else ''}</span>")
+                         f"{f' ({self.state.describe(cur)[0]})' if cur else ''}</span>")
         elif cur:
-            # the pill already says local build / modified, so here just the commit and branch
-            shown = (f"{build.short}" + (f"</span><span style='color:{P.muted}'> from {build.branch}" if build.branch else "")
-                     if cur.tag.startswith("local:") and build and build.commit else display_tag(cur.tag, cur.build))
+            # the pill already says what kind of local build it is: here the base commit and branch
+            name, tip, _state = self.state.describe(cur)
+            build = LocalBuild.loads(cur.build)
+            if cur.tag.startswith("local:"):
+                shown = (f"{build.short}" + (f"</span><span style='color:{P.muted}'> on {build.branch}" if build.branch
+                                             else "") if build and build.commit else "File")
+            else:
+                shown = name
+            self.current_lbl.setToolTip(tip)
             text = (("<span style='color:%s'>○</span>&nbsp;" % P.muted if presence == "offline" else "")
                     + f"<span style='color:{P.fg}; font-weight:600'>{shown}</span>"
                     f"<span style='color:{P.muted}'>&nbsp;&nbsp;on the car · flashed {ago(cur.finished_at)}"
-                    f" by {cur.user or '?'}{flashed_locally_note(cur.tag, cur.build)}</span>")
+                    f" by {cur.user or '?'}</span>")
         else:
             text = f"<span style='color:{P.muted}'>No flash recorded yet</span>"
         wanted, ok = self.state.suite_match(b.id)
@@ -354,7 +368,7 @@ class BoardPage(QWidget):
     def _fill_releases(self) -> None:
         b = self.board
         releases = self.state.releases.get(b.id) or []
-        cur = self.state.history.current(b.id)
+        cur = self.state.current(b.id)
         wanted, _ = self.state.suite_match(b.id)
         latest = latest_release(releases)
         sel = self._selected_release()
@@ -390,7 +404,12 @@ class BoardPage(QWidget):
             for it in items[1:]:
                 it.setForeground(QColor(theme.P.muted))
             items[3].setForeground(QColor(theme.accent_text()))
-            tip = (r.body or "No release notes.") + "\n\nFiles: " + (", ".join(a.name for a in r.assets) or "none")
+            if r.kind == "build":
+                tip = r.tooltip
+            else:
+                tip = ((r.tooltip + "\n" if r.commit else "") + (f"CI build {r.date_name}\n" if r.date_name else "")
+                       + "\n" + (r.body or "No release notes.") + "\n\nFiles: "
+                       + (", ".join(a.name for a in r.assets) or "none"))
             for it in items:
                 it.setToolTip(tip)
             if not asset:
@@ -405,8 +424,7 @@ class BoardPage(QWidget):
         elif b.id in self.state.release_errors:
             self.empty_lbl.setText("Couldn't load versions: " + self.state.release_errors[b.id])
         elif not releases:
-            self.empty_lbl.setText(f"{b.repo} hasn't published any releases yet. "
-                                   "You can still flash a file.")
+            self.empty_lbl.setText(f"No builds of {b.repo} yet. You can still flash a local build.")
         else:
             self.empty_lbl.setText("")
         self.empty_lbl.setVisible(bool(self.empty_lbl.text()))
@@ -422,7 +440,7 @@ class BoardPage(QWidget):
         self.hist.setRowCount(len(recs))
         for i, r in enumerate(recs):
             vals = [
-                r.finished_at.astimezone().strftime("%d %b %Y  %H:%M"), display_tag(r.tag, r.build),
+                r.finished_at.astimezone().strftime("%d %b %Y  %H:%M"), self.state.describe(r)[0],
                 "Verified" if r.success else "Failed", dict(TRANSPORTS).get(r.transport, r.transport),
                 f"{r.user} on {r.host}", r.message,
             ]
@@ -433,7 +451,9 @@ class BoardPage(QWidget):
                 elif c != 1:
                     it.setForeground(QColor(theme.P.muted))
                 if c == 1:
-                    it.setToolTip(f"SHA-256 {r.sha256}")
+                    it.setToolTip((self.state.describe(r)[1] + "\n" if self.state.describe(r)[1] else "")
+                                  + f"SHA-256 {r.sha256}")
+                    it.setData(Qt.UserRole, r.uid)
                 self.hist.setItem(i, c, it)
         self.hist.resizeColumnsToContents()
         self.tab_history.setText("History")
@@ -455,7 +475,7 @@ class BoardPage(QWidget):
         busy = self.run is not None
         r = self._selected_release()
         b = self.board
-        cur = self.state.history.current(b.id) if b else None
+        cur = self.state.current(b.id) if b else None
         self.flash_btn.setEnabled(not busy and bool(r and b and r.pick_asset(b.asset)))
         if busy:
             self.flash_btn.setText("Flashing…")
@@ -466,6 +486,10 @@ class BoardPage(QWidget):
         else:
             self.flash_btn.setText("Flash")
         self.local_btn.setEnabled(not busy)
+        self.tag_btn.setVisible(bool(r and r.kind == "build"))
+        self.tag_btn.setEnabled(not busy and bool(self.state.settings.github_token))
+        self.tag_btn.setToolTip("Give this build a name like v2.1 and publish it as a release on GitHub"
+                                if self.state.settings.github_token else "Sign in to GitHub in Settings first")
         self.refresh_btn.setEnabled(not busy)
         self.cancel_btn.setVisible(busy)
         self.local_btn.setVisible(not busy)
@@ -487,9 +511,10 @@ class BoardPage(QWidget):
         return {"usb": "USB", "net": f"OTA · {s.net_address}:{s.net_port}"}.get(
             s.transport, f"Serial {s.serial_port}")
 
-    def _confirm(self, what: str, release: Release | None) -> bool:
+    def _confirm(self, what: str, release: Release | None, ask_note: bool = False) -> bool:
         b = self.board
-        cur = self.state.history.current(b.id)
+        self._note = ""
+        cur = self.state.current(b.id)
         sheet = Sheet(f"Flash {what} to {b.name}?", parent=self, width=540)
         warn = ""
         if cur and release and not cur.tag.startswith("local:") and version_key(release.tag) < version_key(cur.tag):
@@ -500,10 +525,17 @@ class BoardPage(QWidget):
             w = QLabel(warn)
             w.setStyleSheet(f"color:{theme.BAD}; font-weight:600;")
             sheet.add(w)
+        note = None
+        if ask_note:
+            note = QLineEdit()
+            note.setPlaceholderText("Where it came from, e.g. Sam's brake map tweak (optional)")
+            sheet.add(note)
         sheet.add(SafetyBox(width=540 - 56))
         sheet.button("Cancel", sheet.reject)
         sheet.button(f"Flash {what}" if len(what) < 18 else "Flash", sheet.accept, primary=True)
-        return sheet.exec() == QDialog.Accepted
+        ok = sheet.exec() == QDialog.Accepted
+        self._note = note.text().strip() if note is not None else ""
+        return ok
 
     def _link_ok(self) -> bool:
         b, t = self.board, self.state.settings.transport
@@ -532,14 +564,73 @@ class BoardPage(QWidget):
             return
         path, _ = QFileDialog.getOpenFileName(
             self, f"Build for {b.name}", self.state.settings.workspaces.get(b.id, ""),
-            "S-record (*.srec *.s19 *.s37 *.mot);;All files (*)"
+            "Firmware (*.srec *.s19 *.s37 *.mot *.hex *.elf);;All files (*)"
         )
         if not path:
             return
-        build = git_info(Path(path))   # commit, branch and modified state of the repo it was built in
-        name = build.describe() if build else Path(path).name
-        if self._confirm(name, None):
-            self._start(FlashRun(b, self.state.settings, self.state.history, local_file=Path(path), build=build))
+        try:   # which commit it came from, or which CI build it is
+            build = inspect(Path(path), self.state.releases.get(b.id))
+        except ImageError as exc:
+            notify(self, "Can't read that file", str(exc))
+            return
+        rel = next((r for r in self.state.releases.get(b.id) or [] if build.source == "ci" and r.commit == build.commit),
+                   None)
+        name = rel.tag if rel else ("this local build" if build.source == "local" else Path(path).name)
+        if not self._confirm(name, None, ask_note=build.source == "unknown"):
+            return
+        build.note = self._note
+        if build.source == "unknown":   # keep the exact file, since nobody knows its source
+            self.state.save_binary(build.image, Path(path))
+        self._start(FlashRun(b, self.state.settings, self.state.history, local_file=Path(path), build=build,
+                             tag=rel.tag if rel else None))
+
+    def _show_changes(self, row: int, _col: int) -> None:
+        item = self.hist.item(row, 1)
+        uid = item.data(Qt.UserRole) if item else None
+        rec = next((r for r in self.state.history.for_board(self.board_id) if r.uid == uid), None)
+        build = LocalBuild.loads(rec.build) if rec else None
+        if not build or not (build.diff or build.note or build.untracked):
+            return
+        sheet = Sheet(f"Changes on top of {build.short}" if build.commit else "Note", parent=self, width=760)
+        if build.note:
+            sheet.add(QLabel(build.note))
+        if build.diff or build.untracked:
+            view = QPlainTextEdit(build.diff + ("\nNew files not in git: " + ", ".join(build.untracked)
+                                                if build.untracked else ""))
+            view.setReadOnly(True)
+            view.setLineWrapMode(QPlainTextEdit.NoWrap)
+            view.setMinimumHeight(380)
+            sheet.add(view)
+        sheet.button("Close", sheet.accept, primary=True)
+        sheet.exec()
+
+    def _tag_selected(self) -> None:
+        r, b = self._selected_release(), self.board
+        if not r or r.kind != "build" or not b:
+            return
+        sheet = Sheet(f"Tag {r.date_name} as a release", parent=self, width=480)
+        box = Section()
+        name = box.row("name", "Name", QLineEdit())
+        name.setPlaceholderText("v2.1")
+        sheet.add(box)
+        sheet.button("Cancel", sheet.reject)
+        sheet.button("Tag", sheet.accept, primary=True)
+        if sheet.exec() != QDialog.Accepted or not name.text().strip():
+            return
+        tag = name.text().strip().replace(" ", "-")
+
+        def work():
+            gh = GitHubClient(self.state.settings.github_token)
+            files = [(a.name, gh.download(b.repo, r, a)) for a in r.assets]
+            return gh.create_release(b.repo, r, tag, files)
+
+        def done(_rel):
+            self.state.message.emit(f"{r.date_name} is now {tag}")
+            self.state.refresh_releases(b.id)
+
+        self.tag_btn.setEnabled(False)
+        self.state._run(work, done, lambda exc: (notify(self, "Couldn't tag the build", str(exc)),
+                                                 self._update_buttons()))
 
     def _start(self, run: FlashRun) -> None:
         self.run = run

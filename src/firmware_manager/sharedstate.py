@@ -177,6 +177,13 @@ class StateRepo:
             res.uploaded += 1
         return res
 
+    def save_binary(self, image_hash: str, path) -> str:
+        """Store a firmware file under binaries/<image hash><suffix> (once)."""
+        target = f"binaries/{image_hash}{Path(path).suffix.lower()}"
+        if target not in self.tree():
+            self.put(target, Path(path).read_bytes(), f"Keep firmware file {Path(path).name}", None)
+        return target
+
     def push_file(self, key: str, path: str, text: str, message: str) -> None:
         """Write boards.yaml / suites.json. Raises ConflictError if changed remotely."""
         sha = self.shas.get(self.repo, key)

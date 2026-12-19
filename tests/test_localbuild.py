@@ -1,11 +1,15 @@
 import sqlite3
 import subprocess
+from datetime import datetime, timezone
 
 import pytest
 
-from firmware_manager.github import Release
+from firmware_manager.github import Release, merge_builds, parse_builds
 from firmware_manager.history import History
-from firmware_manager.localbuild import LocalBuild, display_tag, find_image, git_info, promotes_to
+from firmware_manager.image import hash_file, load, read_elf, write_srec
+from firmware_manager.localbuild import LocalBuild, find_image, git_info, inspect, resolve
+
+DATA = bytes((i * 7) & 0xFF for i in range(300))
 
 
 def _git(cwd, *args):
@@ -23,41 +27,103 @@ def repo(tmp_path):
     (r / ".gitignore").write_text("build/\n")
     _git(r, "add", ".")
     _git(r, "commit", "-qm", "first")
-    (r / "build" / "release").mkdir(parents=True)
-    (r / "build" / "release" / "VCU.srec").write_text("S0030000FC\n")
+    (r / "build").mkdir()
+    write_srec([(0x08008000, DATA)], r / "build" / "VCU.srec")
     return r
 
 
-def test_clean_build(repo):
-    b = git_info(repo / "build" / "release" / "VCU.srec")
-    assert b and len(b.commit) == 40 and b.branch == "main" and not b.dirty
-    assert b.tag == f"local:{b.commit[:7]}"
-    assert b.describe() == f"local build {b.commit[:7]} (main)"
-    assert LocalBuild.loads(b.dumps()) == b
+def _build(commit, hashes, tag="19/12/26-1"):
+    return Release(tag, tag, datetime(2026, 12, 19, tzinfo=timezone.utc), False, False, "", "",
+                   commit=commit, kind="build", date_name=tag, hashes=hashes)
 
 
-def test_modified_build_never_promotes(repo):
+# --- images -------------------------------------------------------------------
+def test_same_image_same_hash_in_any_format(tmp_path):
+    srec = write_srec([(0x08008000, DATA)], tmp_path / "a.srec")
+    hexf = tmp_path / "a.hex"
+    lines = [":020000040800F2"]
+    for off in range(0, len(DATA), 16):
+        chunk = DATA[off:off + 16]
+        addr = 0x8000 + off
+        body = bytes([len(chunk), addr >> 8, addr & 0xFF, 0]) + chunk
+        lines.append(":" + (body + bytes([(-sum(body)) & 0xFF])).hex().upper())
+    lines.append(":00000001FF")
+    hexf.write_text("\n".join(lines))
+    assert load(hexf) == load(srec) == [(0x08008000, DATA)]
+    assert hash_file(hexf) == hash_file(srec)
+
+
+def test_elf_load_segments():
+    import struct
+    ph = struct.pack("<IIIIIIII", 1, 0x100, 0x20000000, 0x08008000, len(DATA), len(DATA), 5, 4)
+    hdr = b"\x7fELF\x01\x01\x01" + bytes(9) + struct.pack("<HHIIIIIHHHHHH", 2, 40, 1, 0, 52, 0, 0, 52, 32, 1, 0, 0, 0)
+    blob = hdr + ph
+    blob += bytes(0x100 - len(blob)) + DATA
+    assert read_elf(blob) == [(0x08008000, DATA)]   # load address, not run address
+
+
+# --- CI builds ------------------------------------------------------------------
+def test_builds_named_by_uk_date_in_run_order():
+    def run(n, sha, when, ok="success"):
+        return {"id": n, "run_number": n, "head_sha": sha, "conclusion": ok, "created_at": when,
+                "head_branch": "main", "head_commit": {"message": f"msg {n}\n\nbody", "author": {"name": "Sam"}},
+                "repository": {"full_name": "sufst/vcu"}}
+    runs = [run(1, "a" * 40, "2026-12-18T23:30:00Z"), run(2, "b" * 40, "2026-12-19T09:00:00Z"),
+            run(3, "c" * 40, "2026-12-19T10:00:00Z", "failure"), run(4, "d" * 40, "2026-12-19T11:00:00Z"),
+            run(5, "b" * 40, "2026-12-19T12:00:00Z")]   # rebuild of the same commit: not a new build
+    arts = [{"id": 9, "name": "VCU.srec--" + "f" * 64, "workflow_run": {"id": 4}, "size_in_bytes": 10}]
+    builds = parse_builds(runs, arts)
+    assert [b.tag for b in builds] == ["19/12/26-2", "19/12/26-1", "18/12/26-1"]
+    newest = builds[0]
+    assert newest.kind == "build" and newest.message == "msg 4" and newest.author == "Sam"
+    assert newest.hashes == {"VCU.srec": "f" * 64}
+    assert newest.assets[0].download_url.endswith("/repos/sufst/vcu/actions/artifacts/9/zip")
+    assert "dddddd" in newest.tooltip and "msg 4" in newest.tooltip
+
+
+def test_winter_time_and_paging_cut():
+    runs = [{"id": i, "run_number": i, "head_sha": str(i) * 40, "conclusion": "success",
+             "created_at": t} for i, t in ((1, "2026-12-17T10:00:00Z"), (2, "2026-12-18T10:00:00Z"))]
+    assert [b.tag for b in parse_builds(runs, [], complete=False)] == ["18/12/26-1"]
+
+
+def test_tag_replaces_date_name():
+    b = _build("a" * 40, {"VCU.srec": "x"})
+    rel = Release("v2.1", "v2.1", datetime(2026, 12, 20, tzinfo=timezone.utc), False, False, "", "", commit="a" * 40)
+    merged = merge_builds([rel], [b])
+    assert [r.tag for r in merged] == ["v2.1"] and merged[0].date_name == "19/12/26-1"
+    assert merged[0].hashes == {"VCU.srec": "x"}
+
+
+# --- local builds ------------------------------------------------------------------
+def test_clean_build_takes_ci_name_only_if_identical(repo):
+    image = repo / "build" / "VCU.srec"
+    b = inspect(image)
+    assert b.source == "local" and not b.dirty and b.branch == "main"
+    assert resolve(b, []) == ("pending", None)                     # CI hasn't built it yet
+    same = _build(b.commit, {"VCU.srec": b.image})
+    assert resolve(b, [same]) == ("ci", same)
+    other = _build(b.commit, {"VCU.srec": "0" * 64})
+    assert resolve(b, [other])[0] == "untrackable"                 # built differently: can't trace it
+
+
+def test_uncommitted_changes_kept_with_the_flash(repo):
     (repo / "main.c").write_text("int main(void) { return 1; }\n")
-    b = git_info(repo / "build" / "release" / "VCU.srec")
-    assert b.dirty and b.tag.endswith("+modified")
-    rel = Release("v1.0.0", "", None, False, False, "", "", commit=b.commit)
-    assert promotes_to(b, [rel]) is None
-    assert display_tag(b.tag, b.dumps()) == f"local build {b.short} (modified)"
+    (repo / "new.c").write_text("x")
+    b = inspect(repo / "build" / "VCU.srec")
+    assert b.dirty and "return 1" in b.diff and b.untracked == ["new.c"]
+    assert resolve(LocalBuild.loads(b.dumps()), [_build(b.commit, {"VCU.srec": b.image})])[0] == "modified"
 
 
-def test_clean_build_promotes_once_tagged(repo):
-    b = git_info(repo / "build" / "release" / "VCU.srec")
-    other = Release("v0.9.0", "", None, False, False, "", "", commit="f" * 40)
-    assert promotes_to(b, [other]) is None
-    rel = Release("v1.0.0", "", None, False, False, "", "", commit=b.commit)
-    assert promotes_to(b, [other, rel]) is rel
-
-
-def test_not_a_git_repo(tmp_path):
-    f = tmp_path / "x.srec"
-    f.write_text("S0030000FC\n")
+def test_forwarded_file_matched_by_hash(tmp_path):
+    f = write_srec([(0x08008000, DATA)], tmp_path / "from-whatsapp.srec")
     assert git_info(f) is None
-    assert display_tag("local:x.srec") == "file x.srec"
+    known = _build("e" * 40, {"VCU.srec": hash_file(f)})
+    b = inspect(f, [known])
+    assert b.source == "ci" and b.commit == "e" * 40
+    unknown = inspect(f, [])
+    assert unknown.source == "unknown" and resolve(unknown, [])[0] == "unknown"
+    assert resolve(unknown, [known]) == ("ci", known)   # CI build turned up later
 
 
 def test_find_image_in_build_folder(repo):
@@ -75,9 +141,9 @@ def test_history_keeps_build_and_upgrades_old_databases(tmp_path):
         user TEXT NOT NULL DEFAULT '', host TEXT NOT NULL DEFAULT '');""")
     db.close()
     h = History(path)
-    b = LocalBuild("a" * 40, "main", False)
+    b = LocalBuild("local", "a" * 40, "main", image="i")
     rec = h.record("vcu", b.tag, "VCU.srec", "abc", "can", "x", True, build=b.dumps())
-    assert h.current("vcu").build == b.dumps()
+    assert LocalBuild.loads(h.current("vcu").build) == b
     assert rec.to_json()["build"] == b.dumps()
     h.record("vcu", "local:" + "b" * 7, "VCU.srec", "def", "can", "x", True)
     assert len(h.for_board("vcu")) == 2  # every local flash gets its own entry, newest wins

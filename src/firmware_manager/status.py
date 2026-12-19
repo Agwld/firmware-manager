@@ -54,6 +54,7 @@ class BoardStatus:
 
 def latest_release(releases: list[Release] | None) -> Release | None:
     """Newest full release, or the newest prerelease if there are only prereleases."""
+    releases = [r for r in releases or [] if getattr(r, "kind", "release") == "release"]  # builds are never "latest"
     if not releases:
         return None
     full = [r for r in releases if not r.prerelease]
