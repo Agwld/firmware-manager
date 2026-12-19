@@ -184,17 +184,19 @@ def test_cards_grow_with_the_window(window, qtbot):
     qtbot.waitUntil(lambda: window.home.rail.cards[0].width() > w0 * 1.4)
 
 
-def test_shared_repo_only_in_developer_settings(window):
+def test_shared_repo_only_in_developer_settings(window, qtbot):
     from firmware_manager.ui.dialogs import SettingsDialog
 
     dlg = SettingsDialog(window.state.settings, window)
     dlg.show()
     assert not dlg.state_repo.isVisible()
     assert dlg.account_sub.text() == "Sign in to GitHub to sync"
+    from PySide6.QtCore import Qt
+
     for _ in range(19):
-        dlg.version_btn.click()
-    assert not dlg.state_repo.isVisible() and "1 more" in dlg.version_btn.text()
-    dlg.version_btn.click()
+        qtbot.mouseClick(dlg.title_lbl, Qt.LeftButton)
+    assert not dlg.state_repo.isVisible()
+    qtbot.mouseClick(dlg.title_lbl, Qt.LeftButton)
     assert dlg.state_repo.isVisible()
 
 

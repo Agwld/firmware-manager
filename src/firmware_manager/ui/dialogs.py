@@ -170,12 +170,8 @@ class SettingsDialog(Sheet):
         data = self.button("Open data folder", lambda: QDesktopServices.openUrl(
             QUrl.fromLocalFile(str(user_data_dir()))), left=True)
         data.setObjectName("rowLink")
-        from ..build import build_label
-
-        self.version_btn = self.button(build_label(), self._version_clicked, left=True)
-        self.version_btn.setObjectName("rowLink")
-        self.version_btn.setCursor(Qt.ArrowCursor)
         self._taps = 0
+        self.title_lbl.mousePressEvent = self._title_clicked  # 20 clicks on "Settings" = developer settings
 
         self.button("Cancel", self.reject)
         self.button("Save", self.accept, primary=True)
@@ -184,18 +180,13 @@ class SettingsDialog(Sheet):
 
     DEV_TAPS = 20
 
-    def _version_clicked(self) -> None:
-        """Clicking the build label 20 times turns developer settings on or off."""
-        from ..build import build_label
-
+    def _title_clicked(self, e) -> None:
+        """Clicking the "Settings" title 20 times turns developer settings on or off."""
         self._taps += 1
-        left = self.DEV_TAPS - self._taps
-        if left <= 0:
+        if self._taps >= self.DEV_TAPS:
             self._taps = 0
             self._toggle_dev()
-            self.version_btn.setText(build_label())
-        elif left <= 5:
-            self.version_btn.setText(f"{left} more to {'hide' if self.dev.isVisible() else 'show'} developer settings")
+        Sheet.mousePressEvent(self, e)  # still drags the window
 
     def _toggle_dev(self) -> None:
         self.dev.setVisible(not self.dev.isVisible())
