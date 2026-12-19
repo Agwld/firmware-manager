@@ -46,8 +46,9 @@ class FlashRun(QRunnable):
 
     def __init__(self, board: Board, settings: Settings, history: History,
                  release: Release | None = None, asset: Asset | None = None,
-                 local_file: Path | None = None):
+                 local_file: Path | None = None, build=None):
         super().__init__()
+        self.build = build  # LocalBuild for a trackside build from a git repo
         self.board, self.settings, self.history = board, settings, history
         self.release, self.asset, self.local_file = release, asset, local_file
         self.signals = FlashSignals()
@@ -70,7 +71,12 @@ class FlashRun(QRunnable):
     # ------------------------------------------------------------------------
     def run(self) -> None:
         started = datetime.now(timezone.utc)
-        tag = self.release.tag if self.release else f"local:{self.local_file.name if self.local_file else '?'}"
+        if self.release:
+            tag = self.release.tag
+        elif self.build and self.build.commit:
+            tag = self.build.tag
+        else:
+            tag = f"local:{self.local_file.name if self.local_file else '?'}"
         asset_name = self.asset.name if self.asset else (self.local_file.name if self.local_file else "")
         sha = ""
         try:
@@ -97,13 +103,15 @@ class FlashRun(QRunnable):
             self.log(traceback.format_exc())
             self._finish(False, f"Unexpected error: {exc}", tag, asset_name, sha, started)
         else:
-            self._finish(True, f"{self.board.name} is now running {tag}", tag, asset_name, sha, started)
+            what = self.build.describe() if self.build and self.build.commit else tag
+            self._finish(True, f"{self.board.name} is now running {what}", tag, asset_name, sha, started)
 
     def _finish(self, ok, msg, tag, asset, sha, started) -> None:
         if not self.not_connected:  # nothing was written to a board that never answered
             try:
                 self.history.record(self.board.id, tag, asset, sha, self.settings.transport,
-                                    self.settings.backend, ok, msg, started)
+                                    self.settings.backend, ok, msg, started,
+                                    self.build.dumps() if self.build and self.build.commit else "")
             except Exception as exc:
                 msg += f" (could not save history: {exc})"
         self.log(("OK: " if ok else "FAILED: ") + msg)

@@ -35,13 +35,14 @@ CREATE TABLE IF NOT EXISTS flashes (
     started_at  TEXT NOT NULL,
     finished_at TEXT NOT NULL,
     user        TEXT NOT NULL DEFAULT '',
-    host        TEXT NOT NULL DEFAULT ''
+    host        TEXT NOT NULL DEFAULT '',
+    build       TEXT NOT NULL DEFAULT ''
 );
 CREATE INDEX IF NOT EXISTS flashes_board ON flashes(board_id, finished_at);
 """
 
 _COLS = ("uid", "synced", "board_id", "tag", "asset", "sha256", "transport", "backend", "success",
-         "message", "started_at", "finished_at", "user", "host")
+         "message", "started_at", "finished_at", "user", "host", "build")
 
 
 @dataclass
@@ -60,6 +61,7 @@ class FlashRecord:
     user: str
     host: str
     synced: bool = False
+    build: str = ""   # LocalBuild JSON (commit, branch, dirty) for a local build, else ""
 
     def to_json(self) -> dict:
         d = asdict(self)
@@ -78,6 +80,7 @@ class FlashRecord:
             started_at=datetime.fromisoformat(d["started_at"]),
             finished_at=datetime.fromisoformat(d["finished_at"]),
             user=str(d.get("user", "")), host=str(d.get("host", "")), synced=synced,
+            build=str(d.get("build", "")),
         )
 
 
@@ -107,6 +110,10 @@ class History:
         self.lock = threading.Lock()  # flashes are recorded from worker threads
         with self.lock:
             self.db.executescript(SCHEMA)
+            cols = {r[1] for r in self.db.execute("PRAGMA table_info(flashes)")}
+            if "build" not in cols:  # databases from before local-build tracking
+                self.db.execute("ALTER TABLE flashes ADD COLUMN build TEXT NOT NULL DEFAULT ''")
+                self.db.commit()
 
     def close(self) -> None:
         self.db.close()
@@ -114,13 +121,13 @@ class History:
     # writing ------------------------------------------------------------------
     def record(self, board_id: str, tag: str, asset: str, sha256: str, transport: str,
                backend: str, success: bool, message: str = "",
-               started_at: datetime | None = None) -> FlashRecord:
+               started_at: datetime | None = None, build: str = "") -> FlashRecord:
         finished = _now()
         rec = FlashRecord(
             uid=f"{finished:%Y%m%dT%H%M%S}-{uuid.uuid4().hex[:10]}", board_id=board_id, tag=tag,
             asset=asset, sha256=sha256, transport=transport, backend=backend, success=success,
             message=message, started_at=started_at or finished, finished_at=finished,
-            user=_user(), host=socket.gethostname(), synced=False,
+            user=_user(), host=socket.gethostname(), synced=False, build=build,
         )
         self.insert(rec)
         return rec
@@ -129,7 +136,7 @@ class History:
         """Insert a record; returns False if a record with that uid already exists."""
         vals = (rec.uid, int(rec.synced), rec.board_id, rec.tag, rec.asset, rec.sha256,
                 rec.transport, rec.backend, int(rec.success), rec.message,
-                rec.started_at.isoformat(), rec.finished_at.isoformat(), rec.user, rec.host)
+                rec.started_at.isoformat(), rec.finished_at.isoformat(), rec.user, rec.host, rec.build)
         with self.lock:
             cur = self.db.execute(
                 f"INSERT OR IGNORE INTO flashes ({','.join(_COLS)}) VALUES ({','.join('?' * len(_COLS))})",
@@ -163,7 +170,7 @@ class History:
                 success=bool(d["success"]), message=d["message"],
                 started_at=datetime.fromisoformat(d["started_at"]),
                 finished_at=datetime.fromisoformat(d["finished_at"]),
-                user=d["user"], host=d["host"], synced=bool(d["synced"]),
+                user=d["user"], host=d["host"], synced=bool(d["synced"]), build=d["build"] or "",
             ))
         return out
 

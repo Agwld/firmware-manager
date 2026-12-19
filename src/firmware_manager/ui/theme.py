@@ -306,6 +306,8 @@ def chip_colors(state_value: str) -> tuple[str, str]:
         return P.chip_ok_bg, P.chip_ok_fg
     if state_value == "failed":
         return P.chip_bad_bg, BAD
+    if state_value == "local":  # trackside build: amber so it's never mistaken for a release
+        return ("rgba(245,166,35,0.14)", "#f2b552") if P.dark else ("#fbefd9", "#93580a")
     return P.chip_na_bg, P.chip_na_fg
 
 

@@ -317,15 +317,39 @@ class AppState(QObject):
             return "offline"
         return "unknown"
 
+    def current(self, board_id: str):
+        """The last successful flash. A clean local build whose commit has since been tagged is
+        shown as that release (the record keeps that it was flashed as a local build)."""
+        from dataclasses import replace
+
+        from ..localbuild import LocalBuild, promotes_to
+
+        cur = self.history.current(board_id)
+        if cur and cur.tag.startswith("local:"):
+            rel = promotes_to(LocalBuild.loads(cur.build), self.releases.get(board_id))
+            if rel:
+                return replace(cur, tag=rel.tag)
+        return cur
+
+    def local_build(self, board_id: str):
+        """LocalBuild of the last successful flash if it was a trackside build, else None."""
+        from ..localbuild import LocalBuild
+
+        cur = self.history.current(board_id)
+        return LocalBuild.loads(cur.build) if cur else None
+
     def off_tool(self, board_id: str) -> bool:
         """The board runs something other than what the records say (e.g. flashed with an ST-Link)."""
         rep = self.reported.get(board_id)
-        cur = self.history.current(board_id)
+        cur = self.current(board_id)
         if not rep:
             return False
         if not cur:
             return True
         if cur.tag.startswith("local:"):
+            build = self.local_build(board_id)
+            if build and build.commit and rep.commit:  # the board knows which commit it was built from
+                return not build.commit.startswith(rep.commit)
             return False  # a local file: nothing to compare against
         return not rep.matches(cur.tag)
 
@@ -334,12 +358,12 @@ class AppState(QObject):
         rep = self.reported.get(board_id)
         if rep:
             return rep.version
-        cur = self.history.current(board_id)
+        cur = self.current(board_id)
         return cur.tag if cur else None
 
     def status(self, board_id: str) -> BoardStatus:
         return compute_status(
-            self.history.current(board_id),
+            self.current(board_id),
             self.history.last_attempt(board_id),
             self.releases.get(board_id),
         )

@@ -293,3 +293,42 @@ def test_tools_and_libraries_page(window):
     assert len(rows) == 2
     assert "3 commits behind" in LibraryRow._used_text(st, st.library_info["rtcan"])
 
+
+
+def test_trackside_local_build(window, qtbot, srec, monkeypatch, tmp_path):
+    import subprocess
+
+    from PySide6.QtWidgets import QFileDialog
+
+    repo = tmp_path / "vcu-src"
+    repo.mkdir()
+    for args in (("init", "-q", "-b", "main"), ("config", "user.email", "t@e"), ("config", "user.name", "t")):
+        subprocess.run(["git", "-C", str(repo), *args], check=True)
+    (repo / "main.c").write_text("x\n")
+    subprocess.run(["git", "-C", str(repo), "add", "."], check=True)
+    subprocess.run(["git", "-C", str(repo), "commit", "-qm", "c"], check=True)
+    sha = subprocess.run(["git", "-C", str(repo), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
+    fw = srec()
+    image = repo / "VCU.srec"
+    image.write_bytes(fw.read_bytes())
+
+    window.open_board("vcu")
+    page = window.page
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *a, **k: (str(image), ""))
+    monkeypatch.setattr(page, "_confirm", lambda *a: True)
+    monkeypatch.setattr("firmware_manager.ui.board_page.notify", lambda *a, **k: None)
+    page._flash_local()
+    qtbot.waitUntil(lambda: page.run is None, timeout=20000)
+    st = window.state
+    cur = st.history.current("vcu")
+    assert cur.tag == f"local:{sha[:7]}" and sha in cur.build
+    assert window.home.tiles["vcu"].chip() == ("Local build", "local")
+    assert f"{sha[:7]}</span>" in page.current_lbl.text() and "from main" in page.current_lbl.text()
+    assert page.pill.text() == "Local build"
+
+    # the commit gets tagged v1.1.0 later: shown as that release, no reflash needed
+    rel = st.releases["vcu"][0]
+    from dataclasses import replace
+    st.releases["vcu"] = [replace(rel, tag="v1.1.0", commit=sha)]
+    assert st.version_on_car("vcu") == "v1.1.0"
+    assert window.home.tiles["vcu"].chip() == ("Current", "ok")

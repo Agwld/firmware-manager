@@ -35,6 +35,7 @@ class Release:
     body: str
     html_url: str
     assets: list[Asset] = field(default_factory=list)
+    commit: str = ""   # sha the tag points at (filled from the tags API), for matching local builds
 
     def pick_asset(self, pattern: str) -> Asset | None:
         """The asset to flash: one matching `pattern`, else a .srec, else a .zip."""
@@ -122,6 +123,14 @@ class GitHubClient:
         if not resp.ok:
             raise GitHubError(f"{repo}: GitHub returned {resp.status_code}: {resp.text[:200]}")
         releases = [r for r in parse_releases(resp.json()) if not r.draft]
+        try:  # best effort: which commit each tag points at, so local builds can be matched up
+            tags = self.session.get(f"{API}/repos/{repo}/tags?per_page=100", timeout=self.timeout)
+            if tags.ok:
+                shas = {t.get("name"): (t.get("commit") or {}).get("sha", "") for t in tags.json()}
+                for r in releases:
+                    r.commit = shas.get(r.tag, "")
+        except Exception:
+            pass
         if not include_prereleases:
             releases = [r for r in releases if not r.prerelease]
         return releases

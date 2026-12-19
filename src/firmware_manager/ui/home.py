@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..config import TRANSPORTS, Board
+from ..localbuild import display_tag
 from . import terms, theme
 from .state import AppState
 
@@ -202,7 +203,8 @@ class BoardCard(Card):
         if st.state is State.LAST_FLASH_FAILED:
             return "Last flash failed", "failed"
         if st.state is State.LOCAL_BUILD:
-            return "Local build", "na"
+            build = self.state.local_build(self.board.id)
+            return ("Local, modified" if build and build.dirty else "Local build"), "local"
         if st.state is State.NEVER_FLASHED:
             return "No record", "na"
         return "Offline", "na"
@@ -244,7 +246,8 @@ class BoardCard(Card):
         p.setFont(f)
         p.setPen(QColor(P.fg))
         version = self.state.version_on_car(self.board.id) or "—"
-        version = version.replace("local:", "")
+        if version.startswith("local:"):
+            version = version[len("local:"):].replace("+modified", "")
         text, key = self.chip()
         cf = QFont(f)
         cf.setPointSizeF(9)
@@ -516,7 +519,7 @@ class RecentPanel(QFrame):
                 result, color = (msg if len(msg) < 26 else "Failed"), theme.BAD
             cells = [
                 (names.get(r.board_id, r.board_id), P.fg, 500),
-                (r.tag.replace("local:", "file "), P.muted, 400),
+                (display_tag(r.tag, r.build), P.muted, 400),
                 (r.user or "?", P.muted, 400),
                 (dict(TRANSPORTS).get(r.transport, r.transport), P.muted, 400),
                 (when(r.finished_at), P.muted, 400),

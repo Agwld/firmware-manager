@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (
 
 from ..config import KNOWN_CAN_DEVICES, TRANSPORTS
 from ..github import Release, version_key
+from ..localbuild import display_tag, flashed_locally_note, git_info
 from ..status import latest_release
 from . import terms, theme
 from .home import ago, paint_board_art
@@ -126,7 +127,7 @@ class BoardPage(QWidget):
         self.flash_btn.setCursor(Qt.PointingHandCursor)
         self.flash_btn.clicked.connect(self._flash_selected)
         buttons.addWidget(self.flash_btn)
-        self.local_btn = QPushButton("Flash a file")
+        self.local_btn = QPushButton("Flash a local build")
         self.local_btn.setCursor(Qt.PointingHandCursor)
         self.local_btn.clicked.connect(self._flash_local)
         buttons.addWidget(self.local_btn)
@@ -297,10 +298,12 @@ class BoardPage(QWidget):
             return
         s = self.state.settings
         st = self.state.status(b.id)
-        cur = self.state.history.current(b.id)
+        cur = self.state.current(b.id)   # a tagged local build reads as its release
         P = theme.P
         bg, fg = theme.chip_colors(st.state.value)
-        self.pill.setText(st.label)
+        build = self.state.local_build(b.id)
+        self.pill.setText("Local build (modified)" if st.state.value == "local" and build and build.dirty
+                          else st.label)
         self.pill.setStyleSheet(f"QLabel {{ background:{bg}; color:{fg}; border:1px solid transparent; "
                                 "border-radius:3px; padding:0 11px; font-size:9pt; font-weight:600; }")
         self.pill.setFixedHeight(24)
@@ -313,12 +316,15 @@ class BoardPage(QWidget):
                     + "</span>")
             if self.state.off_tool(b.id):
                 text += (f"<span style='color:{theme.BAD}'> · not what the records say"
-                         f"{f' ({cur.tag})' if cur else ''}</span>")
+                         f"{f' ({display_tag(cur.tag, cur.build)})' if cur else ''}</span>")
         elif cur:
+            # the pill already says local build / modified, so here just the commit and branch
+            shown = (f"{build.short}" + (f"</span><span style='color:{P.muted}'> from {build.branch}" if build.branch else "")
+                     if cur.tag.startswith("local:") and build and build.commit else display_tag(cur.tag, cur.build))
             text = (("<span style='color:%s'>○</span>&nbsp;" % P.muted if presence == "offline" else "")
-                    + f"<span style='color:{P.fg}; font-weight:600'>{cur.tag}</span>"
+                    + f"<span style='color:{P.fg}; font-weight:600'>{shown}</span>"
                     f"<span style='color:{P.muted}'>&nbsp;&nbsp;on the car · flashed {ago(cur.finished_at)}"
-                    f" by {cur.user or '?'}</span>")
+                    f" by {cur.user or '?'}{flashed_locally_note(cur.tag, cur.build)}</span>")
         else:
             text = f"<span style='color:{P.muted}'>No flash recorded yet</span>"
         wanted, ok = self.state.suite_match(b.id)
@@ -416,7 +422,7 @@ class BoardPage(QWidget):
         self.hist.setRowCount(len(recs))
         for i, r in enumerate(recs):
             vals = [
-                r.finished_at.astimezone().strftime("%d %b %Y  %H:%M"), r.tag,
+                r.finished_at.astimezone().strftime("%d %b %Y  %H:%M"), display_tag(r.tag, r.build),
                 "Verified" if r.success else "Failed", dict(TRANSPORTS).get(r.transport, r.transport),
                 f"{r.user} on {r.host}", r.message,
             ]
@@ -525,10 +531,15 @@ class BoardPage(QWidget):
         if not b or self.run or not self._link_ok():
             return
         path, _ = QFileDialog.getOpenFileName(
-            self, f"Firmware for {b.name}", "", "S-record (*.srec *.s19 *.s37 *.mot);;All files (*)"
+            self, f"Build for {b.name}", self.state.settings.workspaces.get(b.id, ""),
+            "S-record (*.srec *.s19 *.s37 *.mot);;All files (*)"
         )
-        if path and self._confirm(Path(path).name, None):
-            self._start(FlashRun(b, self.state.settings, self.state.history, local_file=Path(path)))
+        if not path:
+            return
+        build = git_info(Path(path))   # commit, branch and modified state of the repo it was built in
+        name = build.describe() if build else Path(path).name
+        if self._confirm(name, None):
+            self._start(FlashRun(b, self.state.settings, self.state.history, local_file=Path(path), build=build))
 
     def _start(self, run: FlashRun) -> None:
         self.run = run
