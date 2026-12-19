@@ -65,7 +65,7 @@ DARK = Palette(
 )
 
 LIGHT = Palette(
-    name="light", dark=False, bg="#e9edf2", bg2="#e9edf2", glow="rgba(0,0,0,0)",
+    name="light", dark=False, bg="#e9edf2", bg2="#e6e9f0", glow="rgba(26,14,156,0.07)",
     fg="#0b1b33", muted="#5f6f85", card="#f9fafc", card_line="#dbe1e9", bar="#f4f6f9",
     line="#d6dde6", hover="#eef2f7", field="#ffffff",
     chip_ok_bg="#e2f5e7", chip_ok_fg="#1f7a3a",

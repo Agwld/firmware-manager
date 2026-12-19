@@ -25,7 +25,7 @@ class Background(QWidget):
         g.setColorAt(0, QColor(P.bg))
         g.setColorAt(1, QColor(P.bg2))
         p.fillRect(r, g)
-        if P.dark:
+        if theme.qcolor(P.glow).alpha():
             glow = QRadialGradient(QPointF(r.width() * 0.2, r.height() * 0.1), max(r.width(), 1) * 0.75)
             c = theme.qcolor(P.glow)
             glow.setColorAt(0, c)
