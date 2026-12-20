@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import datetime, timedelta
 from pathlib import Path
 
 from PySide6.QtCore import Qt, Signal
@@ -15,7 +16,7 @@ from PySide6.QtWidgets import (
 from ..config import KNOWN_CAN_DEVICES, TRANSPORTS
 from ..github import BUILD_FAILED, CHECKS_FAILED, CHECKS_RUNNING, CHECKS_TEXT, GitHubClient, Release
 from ..image import ImageError
-from ..localbuild import LocalBuild, inspect
+from ..localbuild import LocalBuild, inspect, latest_build
 from ..status import latest_release
 from . import theme
 from .home import ago, board_chip, day, paint_board_art, when
@@ -147,8 +148,16 @@ class BoardPage(QWidget):
         buttons.addWidget(self.flash_btn)
         self.local_btn = QPushButton("Program a local build")
         self.local_btn.setCursor(Qt.PointingHandCursor)
-        self.local_btn.clicked.connect(self._flash_local)
+        self.local_btn.clicked.connect(lambda: self._flash_local(self.ws_build))
         buttons.addWidget(self.local_btn)
+        # with a workspace, the button programs its newest build; any other file is one click away
+        self.file_link = QPushButton("Other file…")
+        self.file_link.setObjectName("link")
+        self.file_link.setCursor(Qt.PointingHandCursor)
+        self.file_link.clicked.connect(lambda: self._flash_local(None))
+        self.file_link.hide()
+        buttons.addWidget(self.file_link)
+        self.ws_build: Path | None = None
         self.tag_btn = QPushButton("Tag as release…")
         self.tag_btn.setCursor(Qt.PointingHandCursor)
         self.tag_btn.setToolTip("Give this build a name like v2.1 and publish it as a release on GitHub")
@@ -270,6 +279,7 @@ class BoardPage(QWidget):
         if b.mcu:
             bits.append(b.mcu)
         self.subtitle.setText("  ·  ".join(bits))
+        self.find_workspace_build()
         if b.id not in self.state.releases and b.id not in self.state.loading:
             self.state.refresh_releases(b.id)
         self.reload()
@@ -515,7 +525,8 @@ class BoardPage(QWidget):
         except ValueError:
             return False
 
-    def _program(self, what: str, release: Release | None, make_run, ask_note: bool = False) -> None:
+    def _program(self, what: str, release: Release | None, make_run, ask_note: bool = False,
+                 extra: list[str] | None = None) -> None:
         """Ask, then program in the same dialog. make_run(note) builds the FlashRun."""
         b = self.board
         cur = self.state.current(b.id)
@@ -532,7 +543,7 @@ class BoardPage(QWidget):
             notes.append("This is a pre-release.")
         if release is None:
             notes.append("This is a local build, not built by GitHub.")
-        warn = "\n".join(notes)
+        warn = "\n".join(notes + (extra or []))
 
         def start(note: str):
             run = make_run(note)
@@ -563,14 +574,33 @@ class BoardPage(QWidget):
         self._program(r.tag, r, lambda _note: FlashRun(b, self.state.settings, self.state.history, release=r,
                                                        asset=asset))
 
-    def _flash_local(self) -> None:
+    def find_workspace_build(self) -> None:
+        """Look for the newest build in the board's workspace (on opening the page, and whenever
+        the app comes back to the front, e.g. after building in VS Code)."""
+        b = self.board
+        found = latest_build(self.state.settings.workspaces.get(b.id)) if b else None
+        self.ws_build = found
+        if found:
+            built = datetime.fromtimestamp(found.stat().st_mtime).astimezone()
+            self.local_btn.setText("Program your build")
+            self.local_btn.setToolTip(f"{found.name}, built {ago(built)}\n{found}")
+        else:
+            self.local_btn.setText("Program a local build")
+            self.local_btn.setToolTip("")
+        self.file_link.setVisible(bool(found))
+
+    def _flash_local(self, path: Path | None = None) -> None:
         b = self.board
         if not b or self.run or not self._link_ok():
             return
-        path, _ = QFileDialog.getOpenFileName(
-            self, f"Build for {b.name}", self.state.settings.workspaces.get(b.id, ""),
-            "Firmware (*.srec *.s19 *.s37 *.mot *.hex *.elf);;All files (*)"
-        )
+        built = None
+        if path is not None and Path(path).exists():
+            built = datetime.fromtimestamp(Path(path).stat().st_mtime).astimezone()
+        else:
+            path, _ = QFileDialog.getOpenFileName(
+                self, f"Build for {b.name}", self.state.settings.workspaces.get(b.id, ""),
+                "Firmware (*.srec *.s19 *.s37 *.mot *.hex *.elf);;All files (*)"
+            )
         if not path:
             return
         try:   # which commit it came from, or which CI build it is
@@ -589,7 +619,9 @@ class BoardPage(QWidget):
             return FlashRun(b, self.state.settings, self.state.history, local_file=Path(path), build=build,
                             tag=rel.tag if rel else None)
 
-        self._program(name, rel, make, ask_note=build.source == "unknown")   # rel: a file matched to a GitHub build
+        stale = built is not None and datetime.now().astimezone() - built > timedelta(minutes=30)
+        self._program(name, rel, make, ask_note=build.source == "unknown",   # rel: a file matched to a GitHub build
+                      extra=[f"This build is from {when(built)}."] if stale else [])
 
     def _show_changes(self, row: int, _col: int) -> None:
         item = self.hist.item(row, 1)

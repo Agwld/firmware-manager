@@ -92,6 +92,9 @@ class MainWindow(QMainWindow):
             self.grips.place()
             self.header.win_buttons["max"].update()
             self.edge.reshape()   # rounded with an edge only when not maximised
+        elif e.type() == QEvent.ActivationChange and self.isActiveWindow() and self.page.board_id \
+                and not self.page.busy():
+            self.page.find_workspace_build()   # back from VS Code: offer the build just made
 
     def _bus_changed(self) -> None:
         self.home.refresh_all()

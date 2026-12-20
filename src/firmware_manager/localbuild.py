@@ -87,6 +87,33 @@ def find_image(path: Path) -> Path | None:
     return None
 
 
+BUILD_DIRS = ("build", "Build", "Debug", "Release", "out", "cmake-build-debug", "cmake-build-release")
+
+
+def latest_build(workspace: str | Path | None) -> Path | None:
+    """The newest firmware file a board's workspace has built (looks in its build folders only,
+    so a vendored example .hex elsewhere in the repo is never picked)."""
+    if not workspace:
+        return None
+    ws = Path(workspace)
+    found = []
+    for d in BUILD_DIRS:
+        folder = ws / d
+        if folder.is_dir():
+            try:
+                found += [p for p in folder.rglob("*") if p.suffix.lower() in IMAGE_SUFFIXES and p.is_file()]
+            except OSError:
+                continue
+    if not found:
+        return None
+    newest = max(found, key=lambda p: p.stat().st_mtime)
+    # make writes .elf and .srec together: program the .srec the bootloader takes as-is
+    twin = newest.with_suffix(".srec")
+    if newest.suffix.lower() != ".srec" and twin.exists() and abs(twin.stat().st_mtime - newest.stat().st_mtime) < 60:
+        return twin
+    return newest
+
+
 def _git(cwd: Path, *args: str) -> str:
     flags = subprocess.CREATE_NO_WINDOW if sys.platform == "win32" else 0
     out = subprocess.run(["git", "-C", str(cwd), *args], capture_output=True, text=True, timeout=15,

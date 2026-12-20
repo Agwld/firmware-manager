@@ -53,7 +53,7 @@ def test_open_board_and_flash_local_file(window, qtbot, srec, monkeypatch):
 
     fw = srec()
     monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *a, **k: (str(fw), ""))
-    monkeypatch.setattr(page, "_program", lambda what, rel, make, ask_note=False: page._start(make("")))
+    monkeypatch.setattr(page, "_program", lambda what, rel, make, ask_note=False, **k: page._start(make("")))
     monkeypatch.setattr("firmware_manager.ui.board_page.notify", lambda *a, **k: None)
     page._flash_local()
     qtbot.waitUntil(lambda: page.run is None, timeout=20000)
@@ -340,7 +340,7 @@ def test_trackside_local_build(window, qtbot, monkeypatch, tmp_path):
     window.open_board("vcu")
     page = window.page
     monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *a, **k: (str(image), ""))
-    monkeypatch.setattr(page, "_program", lambda what, rel, make, ask_note=False: page._start(make("")))
+    monkeypatch.setattr(page, "_program", lambda what, rel, make, ask_note=False, **k: page._start(make("")))
     page._note = ""
     monkeypatch.setattr("firmware_manager.ui.board_page.notify", lambda *a, **k: None)
     page._flash_local()
@@ -585,3 +585,42 @@ def test_versions_list_is_kept_for_offline_use(window, qtbot):
     window.open_board("vcu")
     assert window.page.empty_lbl.text().startswith("Can't reach GitHub. Showing the builds from")
     assert window.page.table.rowCount() == 1
+
+
+def test_program_your_build_finds_the_newest_build_in_the_workspace(window, srec, tmp_path, monkeypatch):
+    import os
+    import time
+
+    from firmware_manager.localbuild import latest_build
+
+    ws = tmp_path / "vcu"
+    (ws / "build" / "release").mkdir(parents=True)
+    (ws / "Drivers").mkdir()
+    old = srec("old.srec")
+    elf = ws / "build" / "release" / "VCU.elf"
+    elf.write_bytes(b"\x7fELF")
+    s = ws / "build" / "release" / "VCU.srec"
+    s.write_text(old.read_text())
+    (ws / "Drivers" / "example.hex").write_text(":00000001FF\n")   # never picked: not a build folder
+    now = time.time()
+    os.utime(s, (now - 5, now - 5))
+    os.utime(elf, (now, now))
+    assert latest_build(ws) == s   # the .srec made alongside the newest .elf
+    assert latest_build(tmp_path / "nothing") is None
+
+    window.state.settings.workspaces["vcu"] = str(ws)
+    window.open_board("vcu")
+    page = window.page
+    assert page.local_btn.text() == "Program your build" and page.file_link.isVisibleTo(page)
+    seen = {}
+    monkeypatch.setattr(page, "_program", lambda what, rel, make, ask_note=False, extra=None:
+                        seen.update(what=what, extra=extra))
+    page._flash_local(page.ws_build)
+    assert seen["extra"] == []   # fresh: no note
+    os.utime(s, (now - 7200, now - 7200))
+    page._flash_local(page.ws_build)
+    assert seen["extra"][0].startswith("This build is from")
+
+    window.state.settings.workspaces.pop("vcu")
+    page.find_workspace_build()
+    assert page.local_btn.text() == "Program a local build" and not page.file_link.isVisibleTo(page)
