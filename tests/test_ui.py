@@ -323,6 +323,33 @@ def test_tools_and_libraries_page(window):
     assert "3 commits behind" in LibraryRow._used_text(st, st.library_info["rtcan"])
 
 
+def test_libraries_show_dbc_mismatches_and_unlisted_repos(window):
+    from PySide6.QtCore import QCoreApplication, QEvent
+    from PySide6.QtWidgets import QLabel, QPushButton
+
+    from firmware_manager.libraries import LibraryInfo, Mismatch, Usage
+    from firmware_manager.ui.libraries import LibraryRow
+
+    st = window.state
+    st.library_info = {"can-defs": LibraryInfo(
+        "abcdef1234", "Update CAN-S.dbc", "2026-10-25", [Usage("vcu", "lib/can-defs", "48b8828", 0, 4, "on the car"),
+                                                         Usage("dash", "can-defs", "6e23d2f", 3, 0, "newest build")],
+        [Mismatch((["vcu"], ["dash"]), ["Wheel_RPM (CAN-S): WHEEL_FL_RPM differ"])], True)}
+    st.library_unlisted = {"lvgl/lvgl": ["dash"]}
+    window._nav("libraries")
+    st.libraries_changed.emit()
+    QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+    texts = [w.text() for w in window.libraries.host.findChildren(QLabel)]
+    assert "VCU and Dashboard are built with different definitions: 1 message differ." in texts
+    assert "Generated code is older than the DBC files on the default branch." in texts
+    used = LibraryRow._used_text(st, st.library_info["can-defs"])
+    assert "(on the car)" in used and "48b8828, 4 unmerged commits" in used and "3 commits behind" in used
+    assert any(t.startswith("lvgl/lvgl") for t in texts)
+    add = [b for b in window.libraries.host.findChildren(QPushButton) if b.text() == "Add"]
+    add[-1].click()
+    assert st.libraries.get("lvgl").repo == "lvgl/lvgl" and not st.library_unlisted
+
+
 
 
 def test_trackside_local_build(window, qtbot, monkeypatch, tmp_path):

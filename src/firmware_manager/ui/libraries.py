@@ -62,6 +62,22 @@ class LibraryRow(QFrame):
         used.setWordWrap(True)
         left.addSpacing(4)
         left.addWidget(used)
+        for text in self._notes(st, info):
+            note = QLabel(text)
+            note.setObjectName("amberNote")
+            note.setWordWrap(True)
+            left.addWidget(note)
+        for m in (info.mismatches if info else []):
+            row = QHBoxLayout()
+            row.setSpacing(8)
+            n = len(m.messages)
+            note = QLabel(f"{self._names(st, m.boards[0])} and {self._names(st, m.boards[1])} are built with "
+                          f"different definitions: {n} message{'s' if n != 1 else ''} differ.")
+            note.setObjectName("amberNote")
+            note.setWordWrap(True)
+            row.addWidget(note, 1)
+            row.addWidget(_link("Show", lambda _=False, m=m: MismatchSheet(st, lib, m, self).exec()))
+            left.addLayout(row)
         lay.addLayout(left, 1)
 
         right = QHBoxLayout()
@@ -71,6 +87,20 @@ class LibraryRow(QFrame):
         right.addWidget(_link("Edit", lambda: page.edit(lib)))
         lay.addLayout(right)
         lay.setAlignment(right, Qt.AlignTop)
+
+    @staticmethod
+    def _names(st: AppState, ids) -> str:
+        names = [(st.board(i).name if st.board(i) else i) for i in ids]
+        return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+
+    @staticmethod
+    def _notes(st: AppState, info) -> list[str]:
+        if info is None:
+            return []
+        out = []
+        if info.stale_generated:
+            out.append("Generated code is older than the DBC files on the default branch.")
+        return out
 
     @staticmethod
     def _used_text(st: AppState, info) -> str:
@@ -83,13 +113,18 @@ class LibraryRow(QFrame):
         for u in info.used_by:
             b = st.board(u.board_id)
             name = b.name if b else u.board_id
-            if u.behind == 0:
-                state = f"<span style='color:{theme.GOOD}'>up to date</span>"
+            bits = []
+            if u.ahead:
+                bits.append(f"<span style='color:{theme.amber()}'>{u.pinned[:7]}, {u.ahead} unmerged "
+                            f"commit{'s' if u.ahead != 1 else ''}</span>")
+            if u.behind == 0 and not u.ahead:
+                bits.append(f"<span style='color:{theme.GOOD}'>up to date</span>")
             elif u.behind:
-                state = f"<span style='color:{theme.BAD}'>{u.behind} commit{'s' if u.behind != 1 else ''} behind</span>"
-            else:
-                state = f"<span style='color:{P.muted}'>{u.pinned[:7] or 'unknown'}</span>"
-            parts.append(f"<span style='color:{P.fg}; font-weight:500'>{name}</span> {state}")
+                bits.append(f"<span style='color:{theme.BAD}'>{u.behind} commit{'s' if u.behind != 1 else ''} behind</span>")
+            elif u.behind is None:
+                bits.append(f"<span style='color:{P.muted}'>{u.pinned[:7] or 'unknown'}</span>")
+            where = f"<span style='color:{P.muted}'> ({u.where})</span>" if u.where else ""
+            parts.append(f"<span style='color:{P.fg}; font-weight:500'>{name}</span>{where} " + ", ".join(bits))
         return f"<span style='color:{P.muted}'>Used by&nbsp;&nbsp;</span>" + "&nbsp;&nbsp;·&nbsp;&nbsp;".join(parts)
 
 
@@ -138,7 +173,31 @@ class LibrariesPage(QWidget):
             empty = QLabel("No tools or libraries.")
             empty.setObjectName("muted")
             self.list.addWidget(empty)
+        unlisted = self.state.library_unlisted
+        if unlisted:
+            box = QFrame()
+            box.setObjectName("panel")
+            bl = QVBoxLayout(box)
+            bl.setContentsMargins(24, 16, 24, 16)
+            bl.setSpacing(8)
+            head = QLabel("Also used by boards")
+            head.setObjectName("panelTitle")
+            bl.addWidget(head)
+            for repo, ids in sorted(unlisted.items()):
+                row = QHBoxLayout()
+                lbl = QLabel(f"{repo}<span style='color:{theme.P.muted}'>&nbsp;&nbsp;·&nbsp;&nbsp;"
+                             f"{LibraryRow._names(self.state, ids)}</span>")
+                row.addWidget(lbl, 1)
+                row.addWidget(_link("Add", lambda _=False, r=repo: self._add_repo(r)))
+                bl.addLayout(row)
+            self.list.addWidget(box)
         self.list.addStretch()
+
+    def _add_repo(self, repo: str) -> None:
+        name = repo.split("/")[-1]
+        self.state.libraries.upsert(Library(id="", name=name, repo=repo))
+        self.state.library_unlisted.pop(repo, None)
+        self.state.libraries_edited(f"Add {name}")
 
     def open_code(self, lib: Library) -> None:
         from .devenv_sheet import open_dev_environment
@@ -162,6 +221,27 @@ class LibrariesPage(QWidget):
         else:
             self.state.libraries.upsert(dlg.lib)
             self.state.libraries_edited(f"{'Add' if new else 'Update'} {dlg.lib.name}")
+
+
+class MismatchSheet(Sheet):
+    """The messages two groups of boards would encode or decode differently."""
+
+    def __init__(self, st: AppState, lib: Library, m, parent=None):
+        super().__init__(f"{lib.name}: {LibraryRow._names(st, m.boards[0])} and "
+                         f"{LibraryRow._names(st, m.boards[1])}", parent=parent, width=620)
+        box = Section()
+        text = QLabel("<br>".join(m.messages))
+        text.setWordWrap(True)
+        text.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        area = QScrollArea()
+        area.setWidgetResizable(True)
+        area.setFrameShape(QFrame.NoFrame)
+        area.setWidget(text)
+        area.setMaximumHeight(360)
+        area.setStyleSheet("QScrollArea, QScrollArea > QWidget > QWidget { background: transparent; }")
+        box.outer.addWidget(area)
+        self.add(box)
+        self.button("Close", self.accept, primary=True)
 
 
 class LibraryDialog(Sheet):

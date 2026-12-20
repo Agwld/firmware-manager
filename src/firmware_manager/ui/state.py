@@ -49,6 +49,7 @@ class AppState(QObject):
         self.suites = suites or SuiteStore()
         self.libraries = libraries or LibraryStore()
         self.library_info: dict = {}
+        self.library_unlisted: dict = {}   # repo -> board ids: submodules of boards not in the list
         self.library_error: str | None = None
         self.boards: list[Board] = boards if boards is not None else load_boards()
         self.releases: dict[str, list[Release] | None] = {}
@@ -137,22 +138,45 @@ class AppState(QObject):
         self.bootloaders_changed.emit()
         self._push_shared("bootloaders", BOOTLOADERS_PATH, self.bootloaders.dumps(), what)
 
+    def library_refs(self) -> dict:
+        """board id -> (commit, label): where to read each board repo's submodules. The commit on
+        the car when it's known, else the newest build; boards with neither use their default
+        branch."""
+        from ..localbuild import LocalBuild, resolve
+
+        out = {}
+        for b in self.boards:
+            cur = self.history.current(b.id)
+            if cur is not None:
+                build = LocalBuild.loads(cur.build)
+                _state, rel = resolve(build, self.releases.get(b.id))
+                rel = rel or self.find_release(b.id, cur.tag)
+                commit = (rel.commit if rel is not None else "") or (build.commit if build else "")
+                if commit:
+                    out[b.id] = (commit, "on the car")
+                    continue
+            newest = next((r for r in self.releases.get(b.id) or [] if r.commit), None)
+            if newest is not None:
+                out[b.id] = (newest.commit, "newest build")
+        return out
+
     def refresh_libraries(self) -> None:
         """Latest commit of each library and which boards use it (background)."""
         from ..github import GitHubClient
         from ..libraries import fetch_info
 
         libs, boards, token = list(self.libraries.libraries), list(self.boards), self.settings.github_token
+        refs = self.library_refs()
 
-        def done(info):
-            self.library_info, self.library_error = info, None
+        def done(scan):
+            self.library_info, self.library_unlisted, self.library_error = scan.infos, scan.unlisted, None
             self.libraries_changed.emit()
 
         def failed(exc):
             self.library_error = str(exc)
             self.libraries_changed.emit()
 
-        self._run(lambda: fetch_info(GitHubClient(token), libs, boards), done, failed)
+        self._run(lambda: fetch_info(GitHubClient(token), libs, boards, refs), done, failed)
 
     def suites_edited(self, what: str = "Update suites") -> None:
         self.suites.save()
