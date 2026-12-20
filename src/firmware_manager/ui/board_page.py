@@ -698,7 +698,9 @@ class BoardPage(QWidget):
         if rel is not None and rel.pick_asset(b.asset):
             return rel
         build = LocalBuild.loads(rec.build)
-        if build and build.image and (self.state._kept(build.image) or self.state.shared):
+        # local builds' files are kept in the shared repo; a GitHub build's only if a package kept it
+        if build and build.image and (self.state._kept(build.image)
+                                      or (self.state.shared and build.source != "ci")):
             return build
         return None
 

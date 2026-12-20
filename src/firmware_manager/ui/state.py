@@ -378,7 +378,7 @@ class AppState(QObject):
                 try:
                     path = gh.download(b.repo, rel, asset)
                     kept[b.id] = (hash_file(path), path)
-                except Exception:   # offline: the next save or load tries again
+                except Exception:   # offline: the next save, or the next time it's loaded, tries again
                     continue
             return kept
 

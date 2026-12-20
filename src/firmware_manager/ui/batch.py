@@ -125,6 +125,7 @@ class BatchFlashDialog(Sheet):
             if all(v == "ok" for v in self.results.values()):   # the car is in this package's state now
                 self.state.suites.active_id = self.suite.id
                 self.state.suites_edited(f"Load {terms.set_} {self.suite.name}")
+                self.state.keep_package(self.suite)   # if it was saved offline, keep its files now
             self.state.sync()
             return
         b, entry, rel, asset = self.queue.pop(0)
