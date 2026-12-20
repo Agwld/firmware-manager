@@ -226,18 +226,18 @@ class MainWindow(QMainWindow):
         if not req.get("program"):
             return
         if self.page.busy() or QApplication.activeModalWidget() is not None:
-            notify(self, "Busy", "Finish what's open in the app first, then try again.")
+            notify(self, "Busy", "Another dialog is open.")
             return
         t = handoff.resolve(self.state.boards, req.get("target"), req.get("cwd") or ".", req.get("file"))
         if isinstance(t, str):
-            notify(self, "Can't tell which board", t)
+            notify(self, "Board not found", t)
             return
         if t.workspace and not self.state.settings.workspaces.get(t.board_id):
             self.state.settings.workspaces[t.board_id] = str(t.workspace)   # "Program your build" from now on
             self.state.settings.save()
         self.open_board(t.board_id)
         if t.file is None:
-            notify(self, "Nothing built yet", f"There's no build in {t.workspace}. Build it, then try again.")
+            notify(self, "No build", f"No build found in {t.workspace}.")
             return
         self.page._flash_local(t.file)
 
@@ -348,7 +348,7 @@ class MainWindow(QMainWindow):
 
     def open_settings(self) -> None:
         if self.page.busy():
-            notify(self, "Busy", "Settings can't change while a board is being programmed.")
+            notify(self, "Busy", "Settings are locked while programming.")
             return
         dlg = SettingsDialog(self.state.settings, self, self.state.adapters)
         if dlg.exec():
@@ -391,7 +391,7 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, e):
         if self.state.busy():   # a single board or a whole package
-            notify(self, "Programming in progress", "A board is being programmed. Wait for it to finish or cancel it first.")
+            notify(self, "Programming in progress", "A board is being programmed. Finish or cancel it first.")
             e.ignore()
             return
         super().closeEvent(e)

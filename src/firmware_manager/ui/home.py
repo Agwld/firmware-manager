@@ -657,7 +657,7 @@ class RecentPanel(QFrame):
         names = {b.id: b.name for b in self.state.boards}
         recs = self.state.history.recent(self.ROWS)
         if not recs:
-            empty = QLabel("Nothing programmed yet. Pick a board above to start.")
+            empty = QLabel("No programming records.")
             empty.setObjectName("muted")
             empty.setStyleSheet(f"color:{P.muted}; padding-top:10px;")
             self.grid.addWidget(empty, 0, 0)
@@ -756,8 +756,8 @@ class TargetPanel(QFrame):
         cs = self.state.car_state()
         self._back = ""
         if cs is None:
-            self.name.setText(f"No {terms.sets_} yet")
-            self.sub.setText("Plan one before testing, or after it.")
+            self.name.setText(f"No {terms.sets_}")
+            self.sub.setText("")
             self.load_btn.setText(f"Open {terms.sets_}")
             return
         kind, suite, changed = cs
@@ -895,7 +895,7 @@ class HomePage(QWidget):
             m.addAction("Program your build", lambda: self.program_build.emit(board_id))
         m.addAction("Edit board…", lambda: self.edit_board.emit(board_id))
         m.addSeparator()
-        m.addAction("Check GitHub for new builds", lambda: self.state.refresh_releases(board_id))
+        m.addAction("Refresh builds from GitHub", lambda: self.state.refresh_releases(board_id))
         theme.round_menu(m)
         m.exec(QCursor.pos())
 

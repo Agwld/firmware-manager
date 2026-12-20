@@ -30,10 +30,10 @@ def _label_of(pairs, key):
 
 
 CHECKS_TIP = {   # why a commit is marked, shown on hover and on the Tag button
-    BUILD_FAILED: "GitHub couldn't build this commit, so there's nothing to program.",
-    "building": "GitHub is still building this commit.",
-    CHECKS_FAILED: "This commit built, but a check on GitHub failed.",
-    "checks_running": "This commit built; checks on GitHub are still running.",
+    BUILD_FAILED: "Build failed on GitHub. No file to program.",
+    "building": "Building on GitHub.",
+    CHECKS_FAILED: "Built. A check failed on GitHub.",
+    "checks_running": "Built. Checks still running on GitHub.",
 }
 
 
@@ -113,7 +113,7 @@ class BoardPage(QWidget):
         top.addWidget(self.refresh_btn)
         code = QPushButton("Open code")
         code.setObjectName("link")
-        code.setToolTip("Opens the board's firmware in VS Code. The first time, it clones the repo and installs the tools.")
+        code.setToolTip("Open the board's firmware in VS Code. First use clones the repo and installs the tools.")
         code.clicked.connect(self._open_code)
         top.addWidget(code)
         edit = QPushButton("Edit board")
@@ -171,13 +171,13 @@ class BoardPage(QWidget):
         self.file_link.setObjectName("link")
         self.file_link.setCursor(Qt.PointingHandCursor)
         self.file_link.clicked.connect(lambda: self._flash_local(None))
-        self.file_link.setToolTip("Program another build file (Ctrl+O), or drop one on this page")
+        self.file_link.setToolTip("Program a build file (Ctrl+O). Files can also be dropped on this page.")
         self.file_link.hide()
         buttons.addWidget(self.file_link)
         self.ws_build: Path | None = None
         self.tag_btn = QPushButton("Tag as release…")
         self.tag_btn.setCursor(Qt.PointingHandCursor)
-        self.tag_btn.setToolTip("Give this build a name like v2.1 and publish it as a release on GitHub")
+        self.tag_btn.setToolTip("Publish this build as a GitHub release, e.g. v2.1")
         self.tag_btn.clicked.connect(self._tag_selected)
         buttons.addWidget(self.tag_btn)
         for w in (self.tag_btn,):   # keep its space when hidden, so the row never shifts
@@ -192,7 +192,7 @@ class BoardPage(QWidget):
         self.link_btn.setObjectName("link")
         self.link_btn.setStyleSheet("padding-left:0; text-align:left;")
         self.link_btn.setCursor(Qt.PointingHandCursor)
-        self.link_btn.setToolTip("Change how the PC connects to the car")
+        self.link_btn.setToolTip("Connection settings")
         self.link_btn.clicked.connect(self.open_settings)
         info.addWidget(self.link_btn, 0, Qt.AlignLeft)
         info.addStretch(1)
@@ -218,7 +218,7 @@ class BoardPage(QWidget):
         # builds come from every branch: narrow the list to one (tags always show)
         self.branch_box = QComboBox()
         self.branch_box.setMinimumWidth(170)
-        self.branch_box.setToolTip("Show builds from one branch. Tagged releases always show.")
+        self.branch_box.setToolTip("Filter builds by branch. Tagged releases are always shown.")
         self.branch_box.currentIndexChanged.connect(lambda _i: self._fill_releases())
         sp = self.branch_box.sizePolicy()
         sp.setRetainSizeWhenHidden(True)
@@ -454,12 +454,12 @@ class BoardPage(QWidget):
         if b.id in self.state.loading:
             self.empty_lbl.setText("Checking GitHub…")
         elif b.id in self.state.release_errors and b.id in self.state.releases_saved:
-            self.empty_lbl.setText("Can't reach GitHub. Showing the builds from "
+            self.empty_lbl.setText("Offline. Builds as of "
                                    + when(self.state.releases_saved[b.id]) + ".")
         elif b.id in self.state.release_errors:
             self.empty_lbl.setText("Couldn't load versions: " + self.state.release_errors[b.id])
         elif not releases:
-            self.empty_lbl.setText(f"No builds of {b.repo} yet. You can still program a local build.")
+            self.empty_lbl.setText(f"No builds of {b.repo}.")
         else:
             self.empty_lbl.setText("")
         self.empty_lbl.setVisible(bool(self.empty_lbl.text()))
@@ -545,8 +545,8 @@ class BoardPage(QWidget):
         if r and r.kind == "build" and not r.taggable:
             self.tag_btn.setToolTip(CHECKS_TIP[r.checks] + " Only builds that pass every check can be tagged.")
         else:
-            self.tag_btn.setToolTip("Give this build a name like v2.1 and publish it as a release on GitHub"
-                                    if signed_in else "Sign in to GitHub in Settings first")
+            self.tag_btn.setToolTip("Publish this build as a GitHub release, e.g. v2.1"
+                                    if signed_in else "Requires GitHub sign-in (Settings)")
         self.refresh_btn.setEnabled(not busy)
 
     def _open_code(self) -> None:
@@ -587,17 +587,17 @@ class BoardPage(QWidget):
         cur = self.state.current(b.id)
         notes = []   # amber notes: worth a second look, not errors
         if release and self._older_than_board(release):
-            notes.append(f"This is an older build than what's on the board ({cur.tag}).")
+            notes.append(f"Older than the build on the board ({cur.tag}).")
         if release and release.checks == CHECKS_FAILED:
-            notes.append("This commit failed checks on GitHub.")
+            notes.append("Checks failed on GitHub.")
         elif release and release.checks == CHECKS_RUNNING:
-            notes.append("Checks on this commit are still running on GitHub.")
+            notes.append("Checks still running on GitHub.")
         if release and release.kind == "build":
-            notes.append(f"{release.tag} isn't a tagged release.")
+            notes.append("Untagged build.")
         elif release and release.prerelease:
-            notes.append("This is a pre-release.")
-        if release is None and not any(x.startswith("This is a local build") for x in extra or []):
-            notes.append("This is a local build, not built by GitHub.")
+            notes.append("Pre-release.")
+        if release is None and not any(x.startswith("Local build") for x in extra or []):
+            notes.append("Local build, not built by GitHub.")
         warn = "\n".join(notes + (extra or []))
 
         def start(note: str):
@@ -644,7 +644,7 @@ class BoardPage(QWidget):
         what = rep.version + (f" (build {rep.commit}{', uncommitted changes' if rep.dirty else ''})"
                               if rep.commit else "")
         self.state.history.record(b.id, rep.version, "", "", EXTERNAL, EXTERNAL, True,
-                                  f"Programmed outside the app; recorded from what the board reports: {what}")
+                                  f"Programmed outside the app. Recorded from the board's report: {what}")
         self.state.history_changed.emit(b.id)
         self.state.sync()
 
@@ -668,7 +668,7 @@ class BoardPage(QWidget):
         if r.html_url:
             m.addAction("Open on GitHub", lambda: _open(r.html_url))
         if r.commit:
-            m.addAction("Copy commit hash", lambda: QGuiApplication.clipboard().setText(r.commit))
+            m.addAction("Copy build hash", lambda: QGuiApplication.clipboard().setText(r.commit))
         m.exec(self.table.viewport().mapToGlobal(pos))
 
     def _car_commit(self) -> tuple[str, str]:
@@ -747,7 +747,7 @@ class BoardPage(QWidget):
             self.local_btn.setToolTip(f"{found.name}, built {ago(built)}\n{found}")
         else:
             self.local_btn.setText("Program a local build")
-            self.local_btn.setToolTip("Pick a build file (Ctrl+O), or drop one on this page")
+            self.local_btn.setToolTip("Program a build file (Ctrl+O). Files can also be dropped on this page.")
         self.file_link.setVisible(bool(found))
 
     def _flash_local(self, path: Path | None = None) -> None:
@@ -781,14 +781,14 @@ class BoardPage(QWidget):
                             tag=rel.tag if rel else None)
 
         stale = built is not None and datetime.now().astimezone() - built > timedelta(minutes=30)
-        extra = [f"This build is from {when(built)}."] if stale else []
+        extra = [f"Built {when(built)}."] if stale else []
         other = owner_board(Path(path), build.image, b, self.state.boards, self.state.releases)
         if other is not None:   # e.g. the dash's build dropped on the VCU
-            extra.insert(0, f"This looks like a {other.name} build, not {b.name}.")
+            extra.insert(0, f"Possibly the wrong board: this file matches {other.name}.")
         if rel is None and build.source == "local" and build.commit:   # say what it's built on
-            extra.insert(0, f"This is a local build of {build.short}"
+            extra.insert(0, f"Local build of {build.short}"
                          + (f" on {build.branch}" if build.branch else "")
-                         + (" with uncommitted changes." if build.dirty else "."))
+                         + (", uncommitted changes." if build.dirty else "."))
         self._program(name, rel, make, ask_note=build.source == "unknown",   # rel: a file matched to a GitHub build
                       extra=extra)
 
@@ -861,7 +861,7 @@ class BoardPage(QWidget):
 
     def _go_back(self) -> None:
         if self.run:
-            notify(self, "Programming in progress", "Wait for it to finish, or cancel it first.")
+            notify(self, "Programming in progress", "Finish or cancel it first.")
             return
         self.back.emit()
 

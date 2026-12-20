@@ -93,12 +93,12 @@ class StateRepo:
 
     def _check(self, resp: requests.Response, what: str) -> None:
         if resp.status_code in (401, 403):
-            raise SyncError(f"{what}: GitHub refused access ({resp.status_code}). Check the token "
-                            "in Settings has read/write access to the state repo.")
+            raise SyncError(f"{what}: GitHub refused access ({resp.status_code}). The account needs "
+                            "write access to the state repo.")
         if resp.status_code == 404:
-            raise SyncError(f"{what}: {self.repo} not found or the token can't see it.")
+            raise SyncError(f"{what}: {self.repo} not found, or no access.")
         if resp.status_code in (409, 422) and "sha" in resp.text:
-            raise ConflictError(f"{what}: changed by someone else")
+            raise ConflictError(f"{what}: changed on another PC")
         if not resp.ok:
             raise SyncError(f"{what}: GitHub returned {resp.status_code}: {resp.text[:200]}")
 

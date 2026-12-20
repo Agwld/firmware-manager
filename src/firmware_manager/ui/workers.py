@@ -39,7 +39,7 @@ class ReleasesJob(QRunnable):
             import requests
 
             if isinstance(exc, (requests.ConnectionError, requests.Timeout)):
-                msg = "Can't reach GitHub. Check the internet connection."   # not a page of urllib3
+                msg = "GitHub unreachable. No internet connection."   # not a page of urllib3
             else:
                 msg = str(exc)
             self.signals.failed.emit(self.board.id, msg)
@@ -103,7 +103,7 @@ class FlashRun(QRunnable):
         sha = ""
         try:
             if self.fetch is not None:
-                self.log("Fetching the kept firmware file from the shared repo...")
+                self.log("Fetching the stored firmware file from the shared repo…")
                 self.local_file = fw = self.fetch()
                 asset_name = fw.name
             elif self.local_file:

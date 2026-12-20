@@ -59,7 +59,7 @@ def test_libopenblt_wrong_node_times_out(srec):
         s = Settings(backend="libopenblt", transport="net", net_address="127.0.0.1", net_port=target.port)
         f = LibOpenBltFlasher(s)
         f.connect_window_s = 0.5
-        with pytest.raises(NotConnected, match="didn.t respond"):
+        with pytest.raises(NotConnected, match="No response"):
             f.flash(FlashJob(BOARD, srec(), s), PrintReporter(sink=lambda _l: None))
         assert target.memory == {}
     finally:

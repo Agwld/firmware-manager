@@ -26,7 +26,7 @@ class ProgramSheet(Sheet):
         self.note = None
         if ask_note:
             self.note = QLineEdit()
-            self.note.setPlaceholderText("Where it came from, e.g. Sam's brake map tweak (optional)")
+            self.note.setPlaceholderText("Source, e.g. brake map tweak (optional)")
             self.add(self.note)
         self.body_box = self.add(SafetyOrLog(width=WIDTH - 56))
         self.cancel_btn = self.button("Cancel", self._cancel)
@@ -68,11 +68,11 @@ class ProgramSheet(Sheet):
         self.run, self.ok = None, ok
         from PySide6.QtWidgets import QApplication
         QApplication.alert(self)   # flash the taskbar if someone switched to another window
-        self.body_box.result(ok, "Done. Verified." if ok else
-                             "Not programmed: this build overlaps the bootloader (see below)." if refused else
+        self.body_box.result(ok, "Programmed and verified." if ok else
+                             "Refused: the build overlaps the bootloader." if refused else
                              "Cancelled." if cancelled else
-                             "The board didn't answer. Check it's powered, then try again." if silent else
-                             "Failed. The board stays in its bootloader, so you can try again.")
+                             "No response from the board. Check power and the connection." if silent else
+                             "Programming failed. The board is still in its bootloader.")
         self.go_btn.setEnabled(True)
         self.go_btn.setText("Done" if ok else "Try again")   # a retry is right here, same build
         self.go_btn.setVisible(not refused)   # the same file would only be refused again

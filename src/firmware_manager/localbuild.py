@@ -215,10 +215,10 @@ def explain(state: str, build: LocalBuild | None) -> str:
         return ""
     base = f"{build.short}" + (f" on {build.branch}" if build.branch else "")
     text = {
-        "modified": f"Uncommitted changes on top of {base}. Double-click it in History to see them.",
-        "pending": f"Built from {base}. Waiting for GitHub to build that commit so it can be checked.",
-        "untrackable": f"Built from {base}, but it doesn't match GitHub's build of that commit, "
-                       "so it can't be traced back to the code.",
-        "unknown": "Nobody knows which code this came from. The file is kept in the shared history.",
+        "modified": f"Uncommitted changes on {base}. Double-click in History to view.",
+        "pending": f"Built from {base}. Waiting for GitHub's build of this commit to compare.",
+        "untrackable": f"Built from {base}. Differs from GitHub's build of this commit, "
+                       "so it cannot be traced to source.",
+        "unknown": "Source unknown. The file is stored in the shared history.",
     }.get(state, "")
     return text + (f"\nNote: {build.note}" if build.note else "")

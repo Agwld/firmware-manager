@@ -52,12 +52,12 @@ def resolve(boards, target: str | None, cwd: str, file: str | None = None) -> Ta
             folder = folder.parent
         found = repo_of(folder) if folder.exists() else None
         if found is None:
-            return f"{folder} isn't a board's git repo, and no board is called {target!r}." if target else \
-                f"{folder} isn't in a git repo with a GitHub remote."
+            return f"No board matches {target!r}, and {folder} is not a board's git repo." if target else \
+                f"{folder} is not in a git repo with a GitHub remote."
         ws, repo = found
         board = next((b for b in boards if b.repo.lower() == repo.lower()), None)
         if board is None:
-            return f"No board uses {repo}. Add it in the app, or check the board's repo."
+            return f"No board uses {repo}."
     path = (base / file) if file else latest_build(ws) if ws else None
     if file and not path.exists():
         return f"{path} doesn't exist."

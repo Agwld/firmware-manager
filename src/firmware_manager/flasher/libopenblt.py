@@ -247,8 +247,8 @@ class LibOpenBltFlasher:
                 report.log("Connected to bootloader")
                 return
             self.lib.BltUtilTimeDelayMs(20)
-        raise NotConnected(f"The board didn't respond within {self.connect_window_s:g} s. "
-                           "Check it is powered and connected.")
+        raise NotConnected(f"No response within {self.connect_window_s:g} s. "
+                           "Check power and the connection.")
 
     def _erase(self, segments, total, report: Reporter) -> None:
         done = 0

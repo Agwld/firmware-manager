@@ -66,7 +66,7 @@ def test_open_board_and_flash_local_file(window, qtbot, srec, monkeypatch):
 def test_car_state_against_packages(window):
     st = window.state
     panel = window.home.target
-    assert panel.name.text() == "No packages yet"
+    assert panel.name.text() == "No packages"
     s = st.suites.upsert(Suite(id="", name="FSG Endurance", versions={"vcu": "v1.0.0"}))
     st.suites.active_id = s.id
     st.suites_edited()
@@ -588,7 +588,7 @@ def test_versions_list_is_kept_for_offline_use(window, qtbot):
     assert again.releases["vcu"][0].assets[0].name == "VCU.srec"
     st._on_releases_failed("vcu", "Connection refused")
     window.open_board("vcu")
-    assert window.page.empty_lbl.text().startswith("Can't reach GitHub. Showing the builds from")
+    assert window.page.empty_lbl.text().startswith("Offline. Builds as of")
     assert window.page.table.rowCount() == 1
 
 
@@ -624,7 +624,7 @@ def test_program_your_build_finds_the_newest_build_in_the_workspace(window, srec
     assert seen["extra"] == []   # fresh: no note
     os.utime(s, (now - 7200, now - 7200))
     page._flash_local(page.ws_build)
-    assert seen["extra"][0].startswith("This build is from")
+    assert seen["extra"][0].startswith("Built ")
 
     window.state.settings.workspaces.pop("vcu")
     page.find_workspace_build()
@@ -679,7 +679,7 @@ def test_program_from_the_ide(window, qtbot, tmp_path, monkeypatch, srec):
     t = handoff.resolve(st.boards, None, str(repo / "src"))
     assert t.board_id == "vcu" and t.file == fw and t.workspace.resolve() == repo.resolve()
     assert handoff.resolve(st.boards, "dash", str(tmp_path)).board_id == "dash"
-    assert "isn't in a git repo" in handoff.resolve(st.boards, None, str(tmp_path))
+    assert "is not in a git repo" in handoff.resolve(st.boards, None, str(tmp_path))
 
     monkeypatch.setattr(handoff, "SERVER", handoff.SERVER + "-test")
     seen = []
@@ -875,7 +875,7 @@ def test_says_when_a_commit_finishes_building_and_polls_while_it_builds(window, 
     said = []
     st.message.connect(said.append)
     st._on_releases("vcu", [replace(building, checks="", assets=base.assets), base])
-    assert said == ["VCU: c0ffee1 is built and ready to program."]
+    assert said == ["VCU: build c0ffee1 ready."]
 
 
 def test_build_linked_over_the_bootloader_is_refused_before_anything_is_erased(window, qtbot, srec):
@@ -999,7 +999,7 @@ def test_a_build_from_another_boards_repo_gets_a_note(window, srec, tmp_path, mo
     monkeypatch.setattr(window.page, "_program", lambda what, rel, make, ask_note=False, extra=None:
                         seen.update(extra=extra))
     window.page._flash_local(fw)
-    assert seen["extra"][0] == f"This looks like a {dash.name} build, not {vcu.name}."
+    assert seen["extra"][0] == f"Possibly the wrong board: this file matches {dash.name}."
 
 
 def test_copy_car_state_lists_every_board(window):
@@ -1010,7 +1010,7 @@ def test_copy_car_state_lists_every_board(window):
     b = LocalBuild("local", "4f3e2a1bcd", "main", dirty=True, image="3fa2b1c0ffee")
     st.history.record("dash", b.tag, "Dash.srec", "y", "can", "simulated", True, "", build=b.dumps())
     text = st.car_summary().splitlines()
-    assert text[0].startswith("Car state, ") and text[0].endswith("No packages yet")
+    assert text[0].startswith("Car state, ") and text[0].endswith("No packages")
     assert text[1].startswith("VCU: v1.0.0 (programmed ") and " by " in text[1]
     assert text[2].startswith("Dashboard: Local build (4f3e2a1 with uncommitted changes on main, image 3fa2b1c0,")
     assert len(text) == 3

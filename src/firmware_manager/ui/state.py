@@ -246,11 +246,11 @@ class AppState(QObject):
             pushing.pop(path, None)   # don't send a queued edit on top of someone else's
             what = _FRIENDLY.get(path, path)
             if isinstance(exc, ConflictError):
-                self.message.emit(f"Someone else changed {what} at the same time. Their version is "
-                                  "loaded now: please make your change again.")
+                self.message.emit(f"Edit conflict: {what} changed on another PC. Their version is loaded; "
+                                  "reapply the change.")
                 self.sync()
             else:
-                self.message.emit(f"Couldn't share your change to {what}: {exc}")
+                self.message.emit(f"Upload of {what} failed: {exc}")
 
         def done(_r) -> None:
             self.message.emit(f"Shared {path} updated")
@@ -276,7 +276,7 @@ class AppState(QObject):
             return
         repo = self._repo()
         self._run(lambda: repo.save_binary(image_hash, path), lambda _r: None,
-                  lambda exc: self.message.emit(f"Could not save the firmware file to the shared repo: {exc}"))
+                  lambda exc: self.message.emit(f"Firmware file upload to the shared repo failed: {exc}"))
 
     # releases ----------------------------------------------------------------
     def refresh_releases(self, board_id: str | None = None, quiet: bool = False) -> None:
@@ -312,8 +312,8 @@ class AppState(QObject):
         for r in new:
             if r.commit in was and r.checks != BUILDING:
                 name = b.name if b else board_id
-                self.message.emit(f"{name}: {r.tag} failed to build on GitHub." if r.checks == BUILD_FAILED
-                                  else f"{name}: {r.tag} is built and ready to program.")
+                self.message.emit(f"{name}: build {r.tag} failed on GitHub." if r.checks == BUILD_FAILED
+                                  else f"{name}: build {r.tag} ready.")
 
     def _on_releases(self, board_id: str, releases: list) -> None:
         if board_id not in self._from_disk:
@@ -757,7 +757,7 @@ class AppState(QObject):
         if local is not None:
             return local
         if not self.shared:
-            raise RuntimeError("Sign in to GitHub to fetch the kept firmware file")
+            raise RuntimeError("GitHub sign-in required to fetch the stored firmware file")
         return self._repo().fetch_binary(image_hash, cache_dir() / "kept")
 
     def car_summary(self) -> str:
@@ -786,7 +786,7 @@ class AppState(QObject):
     def car_state_text(self) -> str:
         cs = self.car_state()
         if cs is None:
-            return "No packages yet"
+            return "No packages"
         kind, suite, _ = cs
         if kind == "other":
             return f"Not a saved {terms.set_}"

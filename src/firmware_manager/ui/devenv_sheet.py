@@ -65,7 +65,7 @@ class DevEnvSheet(Sheet):
         self.folder.setText(str(self._dest()))
 
     def _pick(self) -> None:
-        d = QFileDialog.getExistingDirectory(self, "Where should the code go?", str(self.parent_dir))
+        d = QFileDialog.getExistingDirectory(self, "Clone location", str(self.parent_dir))
         if d:
             self.parent_dir = Path(d)
             self._show_folder()
@@ -81,7 +81,7 @@ class DevEnvSheet(Sheet):
 
     def _start(self) -> None:
         self.go.setEnabled(False)
-        self.status.setText("Setting up… this can take a few minutes the first time.")
+        self.status.setText("Setting up… The first run takes a few minutes.")
         self.status.show()
         self.adjustSize()
         job = CallJob(self._work)

@@ -135,7 +135,7 @@ class LibrariesPage(QWidget):
         for lib in sorted(self.state.libraries.libraries, key=lambda x: x.name.lower()):
             self.list.addWidget(LibraryRow(self, lib))
         if not self.state.libraries.libraries:
-            empty = QLabel("Nothing here yet. Add a shared repo such as a CAN library or a build tool.")
+            empty = QLabel("No tools or libraries.")
             empty.setObjectName("muted")
             self.list.addWidget(empty)
         self.list.addStretch()
@@ -182,7 +182,7 @@ class LibraryDialog(Sheet):
         self.button("Add" if new else "Save", self._save, primary=True)
 
     def _remove(self) -> None:
-        if ask(self, f"Remove {self.lib.name}?", "It disappears from every PC. The repo isn't touched.",
+        if ask(self, f"Remove {self.lib.name}?", "Removed from every PC. The repo is unchanged.",
                "Remove", danger=True):
             self.deleted = True
             self.accept()
@@ -192,7 +192,7 @@ class LibraryDialog(Sheet):
 
         name, repo = self.name.text().strip(), _repo_from_text(self.repo.text())
         if not name or "/" not in repo:
-            notify(self, "A few details missing", "Give it a name and a GitHub repo (owner/name).")
+            notify(self, "Missing details", "Name and GitHub repo (owner/name) required.")
             return
         self.lib.name, self.lib.repo, self.lib.description = name, repo, self.desc.text().strip()
         self.accept()

@@ -78,7 +78,7 @@ def wait_for_token(code: DeviceCode, cancelled=lambda: False, session: requests.
         if err == "expired_token":
             break
         raise AuthError(d.get("error_description") or err or "Sign-in failed")
-    raise AuthError("The code expired. Try signing in again.")
+    raise AuthError("Code expired.")
 
 
 def whoami(token: str, session: requests.Session | None = None) -> str:
@@ -101,18 +101,18 @@ def from_git(timeout: float = 300) -> str:
 
     git = shutil.which("git")
     if not git:
-        raise AuthError("Install Git for Windows to sign in to GitHub from the app.")
+        raise AuthError("GitHub sign-in requires Git for Windows.")
     env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
     flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     try:
         out = subprocess.run([git, "credential", "fill"], input="protocol=https\nhost=github.com\n\n",
                              capture_output=True, text=True, timeout=timeout, env=env, creationflags=flags)
     except subprocess.TimeoutExpired:
-        raise AuthError("Sign-in timed out. Try again.") from None
+        raise AuthError("Sign-in timed out.") from None
     fields = dict(line.split("=", 1) for line in out.stdout.splitlines() if "=" in line)
     token = fields.get("password", "")
     if out.returncode != 0 or not token:
-        raise AuthError("GitHub sign-in didn't finish.")
+        raise AuthError("GitHub sign-in incomplete.")
     return token
 
 

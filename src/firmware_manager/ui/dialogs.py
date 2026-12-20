@@ -119,11 +119,11 @@ class SettingsDialog(Sheet):
         self.can_channel.setRange(0, 15)
         self.can_channel.setValue(settings.can_channel)
         self.can_channel.setMaximumWidth(80)
-        conn.row("channel", "Channel", self.can_channel, "Leave at 0 unless the adapter has several ports.")
+        conn.row("channel", "Channel", self.can_channel, "Port on multi-port adapters.")
         self.can_bitrate = _combo([(b, f"{b / 1e6:g} Mbit/s" if b >= 1e6 else f"{b // 1000} kbit/s")
                                    for b in BITRATES], settings.can_bitrate)
         self.can_bitrate.setMaximumWidth(160)
-        conn.row("bitrate", "Bus bitrate", self.can_bitrate, "The car's CAN bus runs at 1 Mbit/s.")
+        conn.row("bitrate", "Bus bitrate", self.can_bitrate, "Car bus: 1 Mbit/s.")
 
         self.serial_port = QLineEdit(settings.serial_port)
         self.serial_port.setPlaceholderText("e.g. COM3")
@@ -133,7 +133,7 @@ class SettingsDialog(Sheet):
 
         self.ota_kind = conn.row("ota", "Connection", Segmented(OTA_KINDS, settings.ota_kind))
         self.ota_kind.changed.connect(self._refresh)
-        self.cell_note = QLabel("Cellular OTA isn't available yet. Use Wi-Fi for now.")
+        self.cell_note = QLabel("Cellular OTA not supported yet.")
         self.cell_note.setObjectName("muted")
         self.cell_note.setWordWrap(True)
         conn.row("cell", "", self.cell_note)
@@ -147,7 +147,7 @@ class SettingsDialog(Sheet):
         self.net_port.setMaximumWidth(100)
         conn.row("netport", "Port", self.net_port)
 
-        self.usb_note = QLabel("Plug the board in over USB. Nothing to set up.")
+        self.usb_note = QLabel("No settings for USB.")
         self.usb_note.setObjectName("muted")
         conn.full(self.usb_note)
         self.add(conn)
@@ -185,7 +185,7 @@ class SettingsDialog(Sheet):
         dev = self.dev = Section("Developer")
         self.state_repo = QLineEdit(settings.state_repo)
         self.state_repo.setPlaceholderText("owner/repo, blank to keep everything on this PC")
-        dev.row("repo", "Shared repo", self.state_repo, "Where boards, packages and programming history are synced.")
+        dev.row("repo", "Shared repo", self.state_repo, "Repo for shared boards, packages and programming history.")
         self.add(dev)
         dev.setVisible(settings.developer)
 
@@ -268,7 +268,7 @@ class SettingsDialog(Sheet):
         from .workers import CallJob
 
         self.sign_in_btn.setEnabled(False)
-        self.sign_in_btn.setText("Finish signing in in your browser…")
+        self.sign_in_btn.setText("Waiting for browser sign-in…")
         job = CallJob(github_auth.sign_in_with_git)
         self._job = job
 
@@ -410,7 +410,7 @@ class SignInSheet(Sheet):
     def _got_code(self, device) -> None:
         self._device = device
         self.code.setText(device.user_code)
-        self.status.setText("Enter this code on GitHub, then approve. This window closes by itself.")
+        self.status.setText("Enter this code on GitHub and approve.")
         self.open_btn.setEnabled(True)
         self._run(lambda: self._finish(device), self._done)
 
@@ -423,7 +423,7 @@ class SignInSheet(Sheet):
 
         QGuiApplication.clipboard().setText(self._device.user_code)
         QDesktopServices.openUrl(QUrl(self._device.verification_uri))
-        self.status.setText("Code copied. Paste it on GitHub and approve.")
+        self.status.setText("Code copied.")
 
     def _done(self, result) -> None:
         self.token, self.user = result
@@ -507,7 +507,7 @@ class BoardDialog(Sheet):
         pv.addLayout(prow)
         pv.addStretch()
         ph.addLayout(pv, 1)
-        main.row("pic", "Picture", pic, "A transparent PNG render of the board looks best.")
+        main.row("pic", "Picture", pic, "Transparent PNG render recommended.")
         self.add(main)
 
         flash = Section("Programming")
@@ -524,7 +524,7 @@ class BoardDialog(Sheet):
         cur = node_of(b.can.tx_id, b.can.rx_id)
         self.slot.setCurrentIndex(self.slot.findData(cur if cur is not None else -1))
         self.slot.currentIndexChanged.connect(self._slot_changed)
-        flash.row("slot", "Bootloader CAN IDs", self.slot, "Build the board's bootloader with the same IDs.")
+        flash.row("slot", "Bootloader CAN IDs", self.slot, "Must match the bootloader build.")
         self.tx = flash.row("tx", "PC → board ID", HexSpin())
         self.tx.setValue(b.can.tx_id)
         self.rx = flash.row("rx", "Board → PC ID", HexSpin())
@@ -599,7 +599,7 @@ class BoardDialog(Sheet):
             self._set_image(dest.name)
 
     def _remove(self) -> None:
-        if ask(self, f"Remove {self.original.name}?", "It disappears from every PC. Its programming history is kept.",
+        if ask(self, f"Remove {self.original.name}?", "Removed from every PC. Programming history is kept.",
                "Remove", danger=True):
             self.deleted = True
             self.accept()
@@ -609,7 +609,7 @@ class BoardDialog(Sheet):
         bid = self.original.id if self.original else re.sub(r"[^a-z0-9_-]", "_", name.lower())
         repo = _repo_from_text(self.repo.text())
         if not name or not bid or "/" not in repo:
-            notify(self, "A few details missing", "Give the board a name and a GitHub repo (owner/name).")
+            notify(self, "Missing details", "Name and GitHub repo (owner/name) required.")
             return
         links = ["can"] + [k for k, cb in (("usb", self.usb), ("rs232", self.serial), ("net", self.net))
                            if cb.isChecked()]
@@ -622,7 +622,7 @@ class BoardDialog(Sheet):
         try:
             validate_boards(self.others + [board])
         except ValueError as exc:
-            notify(self, "That clashes with another board", str(exc), "error")
+            notify(self, "ID clash with another board", str(exc), "error")
             return
         self.result_board = board
         self.accept()
@@ -716,7 +716,7 @@ class SuitesDialog(Sheet):
                 w.deleteLater()
         suites = self.state.suites.suites
         if not suites:
-            empty = QLabel(f"No {terms.sets_} yet. Plan one by picking a build for every board.")
+            empty = QLabel(f"No {terms.sets_}.")
             empty.setObjectName("muted")
             empty.setWordWrap(True)
             lay.addWidget(empty, 0, 0, 1, 2)
@@ -735,7 +735,7 @@ class SuitesDialog(Sheet):
             meta = QLabel(f"{n} board{'s' if n != 1 else ''}  ·  made {_made(s.created)}"
                           + ("  ·  ready offline" if offline else ""))
             if offline:
-                meta.setToolTip("Every file is on this PC, so it loads without internet.")
+                meta.setToolTip("All files stored on this PC. Loads offline.")
             meta.setObjectName("muted")
             meta.setToolTip("\n".join(f"{self.state.board(b).name}: {s.label(b)}" for b in s.boards()
                                       if self.state.board(b)))
@@ -802,7 +802,7 @@ class SuitesDialog(Sheet):
 
     def _delete(self, sid: str) -> None:
         s = self.state.suites.get(sid)
-        if s and ask(self, f"Delete {s.name}?", "It is removed for everyone. Boards aren't changed.",
+        if s and ask(self, f"Delete {s.name}?", "Removed for everyone. Boards are not reprogrammed.",
                      "Delete", danger=True):
             self.state.suites.delete(s.id)
             self.state.suites_edited(f"Delete {terms.set_} {s.name}")

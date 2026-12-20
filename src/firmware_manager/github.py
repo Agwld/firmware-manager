@@ -150,10 +150,10 @@ class GitHubClient:
         resp = self.session.get(url, timeout=self.timeout)
         if resp.status_code == 404:
             raise GitHubError(
-                f"{repo}: not found. If the repo is private, add a GitHub token in Settings."
+                f"{repo}: not found. Private repos require GitHub sign-in (Settings)."
             )
         if resp.status_code == 403 and "rate limit" in resp.text.lower():
-            raise GitHubError("GitHub rate limit hit. Add a GitHub token in Settings.")
+            raise GitHubError("GitHub rate limit reached. Sign in to GitHub in Settings.")
         if not resp.ok:
             raise GitHubError(f"{repo}: GitHub returned {resp.status_code}: {resp.text[:200]}")
         releases = [r for r in parse_releases(resp.json()) if not r.draft]
@@ -212,9 +212,9 @@ class GitHubClient:
             "generate_release_notes": True,   # GitHub adds what changed since the last release
         })
         if resp.status_code == 422:
-            raise GitHubError(f"{tag} already exists in {repo}. Pick another name.")
+            raise GitHubError(f"{tag} already exists in {repo}.")
         if resp.status_code in (401, 403, 404):
-            raise GitHubError(f"Your GitHub account can't create releases in {repo}.")
+            raise GitHubError(f"No permission to create releases in {repo}.")
         if not resp.ok:
             raise GitHubError(f"GitHub returned {resp.status_code}: {resp.text[:200]}")
         rel = resp.json()
