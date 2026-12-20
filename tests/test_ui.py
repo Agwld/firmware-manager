@@ -479,3 +479,21 @@ def test_download_package_as_zip(window, srec, monkeypatch, tmp_path):
         man = json.loads(z.read("manifest.json"))
         assert {b["id"] for b in man["boards"]} == {"vcu", "dash"}
         assert all(b["file"] in z.namelist() for b in man["boards"])
+
+
+def test_planning_a_package_needs_a_build_for_every_board(window):
+    from firmware_manager.ui.dialogs import SuiteEditor
+
+    st = window.state
+    for b in st.boards:
+        st.releases[b.id] = st.releases["vcu"]
+    dlg = SuiteEditor(Suite(id="", name=""), st.boards, st.releases, window)
+    assert all(c.currentText() == "Pick a build" for c in dlg.combos.values())
+    assert not dlg.save_btn.isEnabled()
+    dlg.name.setText("Launch control")
+    for bid, c in dlg.combos.items():
+        assert not dlg.save_btn.isEnabled()
+        c.setCurrentIndex(1)
+    assert dlg.save_btn.isEnabled()
+    dlg._save()
+    assert "ignore" not in dlg.suite.versions.values()

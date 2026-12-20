@@ -632,7 +632,8 @@ class BoardDialog(Sheet):
 
 
 class SuiteEditor(Sheet):
-    """Plan a package (or change one): an exact build per board, or "Leave as is"."""
+    """Plan a package (or change one): an exact build for every board. Every board starts with
+    nothing picked, and Save stays off until each one has a build."""
 
     def __init__(self, suite: Suite, boards: list[Board], releases: dict, parent=None):
         super().__init__(f"Edit {suite.name}" if suite.id else f"Plan a {terms.set_}", parent=parent, width=560)
@@ -645,27 +646,31 @@ class SuiteEditor(Sheet):
         self.combos: dict[str, QComboBox] = {}
         for b in boards:
             c = QComboBox()
-            c.addItem("Leave as is", IGNORE)
+            c.addItem("Pick a build", "")
             want = suite.versions.get(b.id, IGNORE)
             if want.startswith(IMAGE):   # a local build saved from the car
                 c.addItem(suite.label(b.id), want)
             for r in releases.get(b.id) or []:
                 c.addItem(f"{r.tag}  ·  {_first_line_of(r)}" if r.kind == "build" else r.tag, r.tag)
-            if c.findData(want) < 0:
+            if want not in ("", IGNORE) and c.findData(want) < 0:
                 c.addItem(want, want)   # a build we haven't loaded (offline) stays selectable
-            c.setCurrentIndex(c.findData(want))
+            c.setCurrentIndex(max(0, c.findData(want)) if want not in ("", IGNORE) else 0)
+            c.currentIndexChanged.connect(self._check)
             vers.row(b.id, b.name, c)
             self.combos[b.id] = c
         self.add(vers)
         self.button("Cancel", self.reject)
-        self.button("Save", self._save, primary=True)
+        self.save_btn = self.button("Save", self._save, primary=True)
+        self.name.textChanged.connect(self._check)
+        self._check()
+
+    def _check(self, *_a) -> None:
+        self.save_btn.setEnabled(bool(self.name.text().strip())
+                                 and all(c.currentData() for c in self.combos.values()))
 
     def _save(self) -> None:
-        if not self.name.text().strip():
-            notify(self, "Name needed", f"Give the {terms.set_} a name, e.g. Launch control.")
-            return
         self.suite.name = self.name.text().strip()
-        self.suite.versions = {bid: c.currentData() or IGNORE for bid, c in self.combos.items()}
+        self.suite.versions = {bid: c.currentData() for bid, c in self.combos.items()}
         self.suite.labels = {bid: lbl for bid, lbl in self.suite.labels.items()
                              if self.suite.versions.get(bid, "").startswith(IMAGE)}
         self.accept()
@@ -788,7 +793,7 @@ class SuitesDialog(Sheet):
             self._fill()
 
     def _new(self) -> None:
-        self._open_editor(Suite(id="", name="", versions={b.id: IGNORE for b in self.state.boards}))
+        self._open_editor(Suite(id="", name=""))
 
     def _edit(self, sid: str) -> None:
         s = self.state.suites.get(sid)
