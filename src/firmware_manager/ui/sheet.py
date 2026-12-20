@@ -126,6 +126,7 @@ class Segmented(QWidget):
             b.setCursor(Qt.PointingHandCursor)
             b.setObjectName("seg")
             b.clicked.connect(lambda _c=False, k=key: self.set(k, emit=True))
+            b.setMinimumWidth(b.sizeHint().width())   # never squeezed into clipped text
             lay.addWidget(b)
             self.buttons[key] = b
         lay.addStretch()

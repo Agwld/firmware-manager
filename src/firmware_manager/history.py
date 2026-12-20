@@ -45,6 +45,9 @@ _COLS = ("uid", "synced", "board_id", "tag", "asset", "sha256", "transport", "ba
          "message", "started_at", "finished_at", "user", "host", "build")
 
 
+BOOTLOADER_TAG = "bootloader:"   # tag of a bootloader install: bootloader:<file name>
+
+
 @dataclass
 class FlashRecord:
     uid: str
@@ -191,8 +194,14 @@ class History:
         return self._rows(limit=limit)
 
     def current(self, board_id: str) -> FlashRecord | None:
-        """The last successful flash, across every PC: what we believe is on the board now."""
+        """The last successful flash, across every PC: what we believe is on the board now.
+        None after a bootloader install, which erases the application."""
         rows = self._rows("board_id=? AND success=1", (board_id,), limit=1)
+        return rows[0] if rows and not rows[0].tag.startswith(BOOTLOADER_TAG) else None
+
+    def last_bootloader(self, board_id: str) -> FlashRecord | None:
+        """The last successful bootloader install on a board."""
+        rows = self._rows("board_id=? AND success=1 AND tag LIKE ?", (board_id, BOOTLOADER_TAG + "%"), limit=1)
         return rows[0] if rows else None
 
     def last_attempt(self, board_id: str) -> FlashRecord | None:

@@ -28,7 +28,7 @@ from .home import when
 from .sheet import Section, Segmented, Sheet, ask, notify
 from .. import github_auth
 
-LINKS = [("can", "CAN"), ("usb", "USB"), ("rs232", "Serial"), ("net", "OTA")]
+LINKS = [("can", "CAN"), ("usb", "USB"), ("rs232", "Serial"), ("net", "OTA"), ("stlink", "ST-Link")]
 OTA_KINDS = [("wifi", "Wi-Fi"), ("cellular", "Cellular")]
 BITRATES = [1_000_000, 500_000, 250_000, 125_000]
 OTHER = "__other__"
@@ -83,7 +83,7 @@ def _repo_from_text(text: str) -> str:
 
 class SettingsDialog(Sheet):
     def __init__(self, settings: Settings, parent=None, adapters: list | None = None):
-        super().__init__("Settings", parent=parent, width=580)
+        super().__init__("Settings", parent=parent, width=620)
         self.s = settings
         self.adapters = adapters  # plugged-in adapters, or None when that can't be checked
 
@@ -150,6 +150,13 @@ class SettingsDialog(Sheet):
         self.usb_note = QLabel("No settings for USB.")
         self.usb_note.setObjectName("muted")
         conn.full(self.usb_note)
+        from ..flasher.stlink import find_cli
+        cli = find_cli()
+        self.stlink_note = QLabel("Uses STM32CubeProgrammer." if cli else
+                                  "STM32CubeProgrammer not found. Install it from st.com.")
+        self.stlink_note.setToolTip(cli[-1] if cli else "It also comes with STM32CubeIDE.")
+        self.stlink_note.setObjectName("muted")
+        conn.full(self.stlink_note)
         self.add(conn)
 
         # team --------------------------------------------------------------
@@ -226,7 +233,7 @@ class SettingsDialog(Sheet):
             self._refresh()
 
         self.settle([put("can"), put("can", other_dev=True), put("usb"), put("rs232"), put("net", "wifi"),
-                     put("net", "cellular"), restore])
+                     put("net", "cellular"), put("stlink"), restore])
 
     DEV_TAPS = 20
 
@@ -301,6 +308,7 @@ class SettingsDialog(Sheet):
                          ("bitrate", t == "can")):
             sec.show_row(key, vis)
         self.usb_note.setVisible(t == "usb")
+        self.stlink_note.setVisible(t == "stlink")
 
     def _device_name(self) -> str:
         d = self.can_device.currentData()
@@ -524,7 +532,7 @@ class BoardDialog(Sheet):
         cur = node_of(b.can.tx_id, b.can.rx_id)
         self.slot.setCurrentIndex(self.slot.findData(cur if cur is not None else -1))
         self.slot.currentIndexChanged.connect(self._slot_changed)
-        flash.row("slot", "Bootloader CAN IDs", self.slot, "Must match the bootloader build.")
+        flash.row("slot", "Bootloader CAN IDs", self.slot, "Written to the bootloader when it is installed.")
         self.tx = flash.row("tx", "PC → board ID", HexSpin())
         self.tx.setValue(b.can.tx_id)
         self.rx = flash.row("rx", "Board → PC ID", HexSpin())
@@ -545,6 +553,13 @@ class BoardDialog(Sheet):
             ah.addWidget(cb)
         ah.addStretch()
         flash.row("also", "Also programmed over", also)
+        from ..bootloaders import CAN_PINS
+        self.pins = QComboBox()
+        self.pins.addItem("Not set", "")
+        for periph, rx, tx in CAN_PINS:
+            self.pins.addItem(f"{periph}  ·  RX {rx}, TX {tx}", f"{periph} {rx}/{tx}")
+        self.pins.setCurrentIndex(max(0, self.pins.findData(b.can_pins)))
+        flash.row("pins", "CAN-S pins", self.pins, "Written to the bootloader when it is installed.")
         self.flash_section = flash
         self.add(flash)
 
@@ -618,6 +633,7 @@ class BoardDialog(Sheet):
             asset=self.fixed.asset or "*.srec", mcu=self.fixed.mcu, color=self.color,
             can=CanIds(self.tx.value(), self.rx.value(), self.ext.isChecked()),
             connect_mode=self.fixed.connect_mode, image=self.image, links=links,
+            can_pins=self.pins.currentData() or "",
         )
         try:
             validate_boards(self.others + [board])

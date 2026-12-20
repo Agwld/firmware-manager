@@ -124,7 +124,7 @@ class FlashRun(QRunnable):
             from ..github import cache_dir
             fw = as_srec(fw, cache_dir() / "converted")   # .hex / .elf -> .srec for the bootloader
             from ..image import bootloader_clash, load
-            clash = bootloader_clash(load(fw))
+            clash = bootloader_clash(load(fw)) if self.settings.transport != "stlink" else None
             if clash:   # checked before connecting: nothing is erased
                 self.untouched = True
                 raise FlashError(clash)
@@ -191,3 +191,106 @@ class CallJob(QRunnable):
             self.signals.failed.emit(exc)
         else:
             self.signals.done.emit(result)
+
+
+class BootloaderRun(QRunnable):
+    """Install the bootloader on a board over an ST-Link: read the chip type, pick the
+    bootloader for that chip, add the board's settings block, erase the chip and write it."""
+
+    def __init__(self, board: Board, settings: Settings, history: History, bootloaders, fetch):
+        super().__init__()
+        self.board, self.settings, self.history = board, settings, history
+        self.bootloaders = bootloaders   # BootloaderStore
+        self.fetch = fetch               # image hash -> local Path (may download; worker thread)
+        self.signals = FlashSignals()
+        self._cancel = threading.Event()
+        self.not_connected = False
+        self.untouched = False
+
+    def log(self, text: str) -> None:
+        self.signals.log.emit(text)
+
+    def progress(self, phase: str, percent: int) -> None:
+        self.signals.progress.emit(phase, max(0, min(100, percent)))
+
+    def cancelled(self) -> bool:
+        return self._cancel.is_set()
+
+    def cancel(self) -> None:
+        self._cancel.set()
+
+    def run(self) -> None:
+        keep_awake(True)
+        try:
+            self._run()
+        finally:
+            keep_awake(False)
+
+    def _run(self) -> None:
+        from ..bootloaders import FAMILIES, install_image, settings_block
+        from ..github import cache_dir
+        from ..image import ImageError, write_srec
+
+        started = datetime.now(timezone.utc)
+        tag, asset, sha = "bootloader:?", "", ""
+        simulated = self.settings.backend == "simulated"
+        try:
+            try:
+                settings_block(self.board, self.settings.can_bitrate)   # pins set? checked before connecting
+            except ValueError as exc:
+                self.untouched = True
+                raise FlashError(str(exc))
+            if simulated:
+                from ..flasher.simulated import SimulatedFlasher
+                dev = 0x449
+                self.log(f"[simulated] Chip: {FAMILIES[dev]}")
+            else:
+                from ..flasher.stlink import StLinkFlasher
+                flasher = StLinkFlasher(self.settings)
+                self.progress("Connecting", 0)
+                dev, name = flasher.device(self)
+                self.log(f"Chip: {name} (device 0x{dev:03X})")
+            bl = self.bootloaders.for_device(dev)
+            if bl is None:
+                self.untouched = True
+                raise FlashError(f"No bootloader for {FAMILIES.get(dev, f'device 0x{dev:03X}')}. "
+                                 "Add one on the Bootloaders page.")
+            tag, asset = f"bootloader:{bl.file}", bl.file
+            self.log(f"Fetching {bl.file}…")
+            src = self.fetch(bl.image)
+            try:
+                segs = install_image(src, self.board, self.settings.can_bitrate)
+            except (ImageError, ValueError) as exc:
+                self.untouched = True
+                raise FlashError(str(exc))
+            out = cache_dir() / "converted"
+            out.mkdir(parents=True, exist_ok=True)
+            image = write_srec(segs, out / f"bootloader-{self.board.id}.srec")
+            sha = sha256_file(image)
+            self.log(f"Settings block: CMD 0x{self.board.can.tx_id:X}, RESP 0x{self.board.can.rx_id:X}, "
+                     f"{self.board.can_pins}, {self.settings.can_bitrate // 1000} kbit/s")
+            if simulated:
+                SimulatedFlasher().flash(FlashJob(self.board, image, self.settings), self)
+            else:
+                flasher.install_bootloader(image, self)
+        except NotConnected as exc:
+            self.not_connected = True
+            self._finish(False, str(exc), tag, asset, sha, started)
+        except FlashError as exc:
+            self._finish(False, str(exc), tag, asset, sha, started)
+        except Exception as exc:
+            self.log(traceback.format_exc())
+            self._finish(False, f"Unexpected error: {exc}", tag, asset, sha, started)
+        else:
+            self._finish(True, f"Bootloader installed on {self.board.name}. No application on the board.",
+                         tag, asset, sha, started)
+
+    def _finish(self, ok, msg, tag, asset, sha, started) -> None:
+        if not (self.not_connected or self.untouched):
+            try:
+                self.history.record(self.board.id, tag, asset, sha, "stlink", self.settings.backend, ok, msg,
+                                    started)
+            except Exception as exc:
+                msg += f" (could not save history: {exc})"
+        self.log(("OK: " if ok else "FAILED: ") + msg)
+        self.signals.finished.emit(ok, msg)

@@ -30,6 +30,7 @@ from .history import FlashRecord, History
 BOARDS_PATH = "boards.yaml"
 SUITES_PATH = "suites.json"
 LIBRARIES_PATH = "libraries.json"
+BOOTLOADERS_PATH = "bootloaders.json"
 FLASH_DIR = "flashes"
 
 
@@ -48,6 +49,7 @@ class SyncResult:
     boards_text: str | None = None   # new remote boards.yaml, if it changed
     suites_text: str | None = None   # new remote suites.json, if it changed
     libraries_text: str | None = None  # new remote libraries.json, if it changed
+    bootloaders_text: str | None = None  # new remote bootloaders.json, if it changed
     errors: list[str] = field(default_factory=list)
     missing: list[str] = field(default_factory=list)  # shared files not in the repo yet
 
@@ -154,7 +156,8 @@ class StateRepo:
             except (ValueError, KeyError) as exc:
                 res.errors.append(f"Skipped bad record {path}: {exc}")
 
-        for key, path in (("boards", BOARDS_PATH), ("suites", SUITES_PATH), ("libraries", LIBRARIES_PATH)):
+        for key, path in (("boards", BOARDS_PATH), ("suites", SUITES_PATH), ("libraries", LIBRARIES_PATH),
+                          ("bootloaders", BOOTLOADERS_PATH)):
             sha = tree.get(path)
             if sha is None:
                 res.missing.append(path)

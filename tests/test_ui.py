@@ -158,7 +158,7 @@ def test_settings_only_show_fields_for_the_link(window):
     dlg.show()
     assert dlg.can_device.isVisible() and not dlg.serial_port.isVisible() and not dlg.net_address.isVisible()
     assert not dlg.can_custom.isVisible()
-    assert [b.text() for b in dlg.link.buttons.values()] == ["CAN", "USB", "Serial", "OTA"]
+    assert [b.text() for b in dlg.link.buttons.values()] == ["CAN", "USB", "Serial", "OTA", "ST-Link"]
     dlg.link.set("rs232", emit=True)
     assert dlg.serial_port.isVisible() and not dlg.can_device.isVisible()
     dlg.link.set("net", emit=True)
@@ -1014,3 +1014,59 @@ def test_copy_car_state_lists_every_board(window):
     assert text[1].startswith("VCU: v1.0.0 (programmed ") and " by " in text[1]
     assert text[2].startswith("Dashboard: Local build (4f3e2a1 with uncommitted changes on main, image 3fa2b1c0,")
     assert len(text) == 3
+
+
+def test_bootloaders_page_installs_with_the_board_settings(window, qtbot, tmp_path, monkeypatch):
+    from firmware_manager.bootloaders import Bootloader, BootloaderStore
+    from firmware_manager.image import write_srec
+
+    st = window.state
+    st.bootloaders = BootloaderStore(tmp_path / "bl.json")
+    window.bootloaders.refresh()
+    window._nav("bootloaders")
+    assert window.stack.currentWidget() is window.bootloaders
+    bl_file = write_srec([(0x08000000, bytes(range(256)))], tmp_path / "openblt.srec")
+    st.bootloaders.put(Bootloader(0x449, "openblt_f7.elf", "f00d"))
+    st.fetch_binary = lambda image: bl_file
+    window.bootloaders.refresh()
+
+    sheets = []
+    monkeypatch.setattr("firmware_manager.ui.bootloaders.ProgramSheet.exec",
+                        lambda self: sheets.append(self) or self._go())
+    window.bootloaders.install("vcu")
+    qtbot.waitUntil(lambda: window.bootloaders.run is None, timeout=20000)
+    assert sheets[0].go_btn.text() == "Done", sheets[0].body_box.log.toPlainText()
+    last = st.history.last_bootloader("vcu")
+    assert last and last.tag == "bootloader:openblt_f7.elf" and last.transport == "stlink"
+    assert st.history.current("vcu") is None   # the chip was erased: no application
+    assert st.describe(last)[0] == "Bootloader openblt_f7.elf"
+
+
+def test_install_refused_without_pins(window, qtbot, tmp_path, monkeypatch):
+    from firmware_manager.bootloaders import Bootloader, BootloaderStore
+
+    st = window.state
+    st.bootloaders = BootloaderStore(tmp_path / "bl.json")
+    st.bootloaders.put(Bootloader(0x449, "openblt_f7.elf", "f00d"))
+    st.board("vcu").can_pins = ""
+    sheets = []
+    monkeypatch.setattr("firmware_manager.ui.bootloaders.ProgramSheet.exec",
+                        lambda self: sheets.append(self) or self._go())
+    window.bootloaders.install("vcu")
+    qtbot.waitUntil(lambda: window.bootloaders.run is None, timeout=5000)
+    assert sheets[0].body_box.phase.text().startswith("Not started: CAN-S pins for VCU aren't set")
+    assert st.history.last_bootloader("vcu") is None
+
+
+def test_stlink_link_warns_when_a_build_replaces_the_bootloader(window, tmp_path, monkeypatch):
+    from firmware_manager.image import write_srec
+
+    fw = write_srec([(0x08000000, b"\x01" * 64)], tmp_path / "whole.srec")
+    window.state.settings.transport = "stlink"
+    window.open_board("vcu")
+    seen = {}
+    monkeypatch.setattr(window.page, "_program", lambda what, rel, make, ask_note=False, extra=None:
+                        seen.update(extra=extra))
+    window.page._flash_local(fw)
+    assert seen["extra"][0].startswith("Starts at 0x08000000: replaces the bootloader")
+    assert window.state.board("vcu").supports("stlink")

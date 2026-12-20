@@ -7,6 +7,10 @@ from .base import FlashCancelled, FlashError, FlashJob, Flasher, NotConnected, P
 
 
 def make_flasher(settings: Settings) -> Flasher:
+    if settings.backend == "libopenblt" and settings.transport == "stlink":
+        from .stlink import StLinkFlasher
+
+        return StLinkFlasher(settings)
     if settings.backend == "libopenblt":
         from .libopenblt import LibOpenBltFlasher
 

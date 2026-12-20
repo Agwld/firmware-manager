@@ -13,7 +13,7 @@ from ..config import (
 from ..github import Release
 from ..history import History
 from ..libraries import LibraryStore
-from ..sharedstate import BOARDS_PATH, LIBRARIES_PATH, SUITES_PATH, ConflictError, StateRepo, SyncResult
+from ..sharedstate import BOARDS_PATH, BOOTLOADERS_PATH, LIBRARIES_PATH, SUITES_PATH, ConflictError, StateRepo, SyncResult
 from ..status import BoardStatus, compute_status
 from ..suites import IMAGE, SuiteStore
 from . import terms
@@ -22,7 +22,8 @@ from .workers import CallJob, ReleasesJob
 SYNC_INTERVAL_MS = 5 * 60 * 1000
 RELEASES_INTERVAL_MS = 10 * 60 * 1000   # look for new builds now and then, so nobody has to
 BUILDING_POLL_MS = 60 * 1000            # while GitHub builds a commit, look every minute
-_FRIENDLY = {BOARDS_PATH: "the board list", SUITES_PATH: f"the {terms.sets_}", LIBRARIES_PATH: "tools and libraries"}
+_FRIENDLY = {BOARDS_PATH: "the board list", SUITES_PATH: f"the {terms.sets_}", LIBRARIES_PATH: "tools and libraries",
+             BOOTLOADERS_PATH: "the bootloaders"}
 BUS_INTERVAL_MS = 10 * 1000
 
 
@@ -35,11 +36,14 @@ class AppState(QObject):
     sync_status = Signal(str)        # short text for the toolbar
     libraries_changed = Signal()     # list or "used by" info changed
     bus_changed = Signal()           # adapters or boards on the bus changed
+    bootloaders_changed = Signal()
 
     def __init__(self, settings: Settings | None = None, history: History | None = None,
                  suites: SuiteStore | None = None, boards: list[Board] | None = None,
-                 libraries: LibraryStore | None = None):
+                 libraries: LibraryStore | None = None, bootloaders=None):
         super().__init__()
+        from ..bootloaders import BootloaderStore
+        self.bootloaders = bootloaders or BootloaderStore()
         self.settings = settings or Settings.load()
         self.history = history or History()
         self.suites = suites or SuiteStore()
@@ -96,6 +100,11 @@ class AppState(QObject):
         self.libraries_changed.emit()
         self._push_shared("libraries", LIBRARIES_PATH, self.libraries.dumps(), what)
         self.refresh_libraries()
+
+    def bootloaders_edited(self, what: str = "Update bootloaders") -> None:
+        self.bootloaders.save()
+        self.bootloaders_changed.emit()
+        self._push_shared("bootloaders", BOOTLOADERS_PATH, self.bootloaders.dumps(), what)
 
     def refresh_libraries(self) -> None:
         """Latest commit of each library and which boards use it (background)."""
@@ -182,6 +191,13 @@ class AppState(QObject):
                 self.libraries_changed.emit()
             except (ValueError, TypeError) as exc:
                 self.message.emit(f"Shared libraries.json is invalid, kept local copy: {exc}")
+        if res.bootloaders_text is not None:
+            try:
+                self.bootloaders.loads(res.bootloaders_text)
+                self.bootloaders.save()
+                self.bootloaders_changed.emit()
+            except (ValueError, TypeError) as exc:
+                self.message.emit(f"Shared bootloaders.json is invalid, kept local copy: {exc}")
         if res.imported or res.uploaded:
             for b in self.boards:
                 self.history_changed.emit(b.id)
@@ -556,6 +572,8 @@ class AppState(QObject):
         "untrackable" / "unknown"."""
         from ..localbuild import LABELS, LocalBuild, explain, resolve
 
+        if rec.tag.startswith("bootloader:"):
+            return "Bootloader " + rec.tag[len("bootloader:"):], "", ""
         build = LocalBuild.loads(rec.build)
         state, rel = resolve(build, self.releases.get(rec.board_id))
         if rel is not None:

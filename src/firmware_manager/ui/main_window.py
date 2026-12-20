@@ -31,7 +31,8 @@ class MainWindow(QMainWindow):
         self.setMinimumSize(980, 680)
         theme.apply(QApplication.instance(), state.settings.theme)
 
-        self.header = Header([("packages", terms.SETS), ("libraries", "Tools and libraries"), ("history", "History"),
+        self.header = Header([("packages", terms.SETS), ("libraries", "Tools and libraries"),
+                              ("bootloaders", "Bootloaders"), ("history", "History"),
                               ("settings", "Settings")],
                              state.settings.theme)
         self.header.home.connect(self.go_home)
@@ -46,6 +47,11 @@ class MainWindow(QMainWindow):
         self.libraries = LibrariesPage(state)
         self.libraries.back.connect(self.go_home)
         self.stack.addWidget(self.libraries)
+        from .bootloaders import BootloadersPage
+        self.bootloaders = BootloadersPage(state)
+        self.bootloaders.back.connect(self.go_home)
+        self.bootloaders.edit_board.connect(self.edit_board)
+        self.stack.addWidget(self.bootloaders)
         self.footer = Footer()
 
         central = Background()
@@ -81,7 +87,7 @@ class MainWindow(QMainWindow):
         state.history_changed.connect(lambda _b: self._update_footer())
 
         self._batch_running = False
-        state.busy = lambda: self.page.busy() or self._batch_running
+        state.busy = lambda: self.page.busy() or self._batch_running or self.bootloaders.busy()
         state.bus_changed.connect(self._bus_changed)
 
         # F5 checks GitHub and syncs; Esc (or the mouse's back button) goes back to the boards
@@ -182,7 +188,8 @@ class MainWindow(QMainWindow):
             fade.start()
 
     def _nav(self, key: str) -> None:
-        {"packages": self.open_packages, "libraries": self.open_libraries, "history": self.open_history,
+        {"packages": self.open_packages, "libraries": self.open_libraries,
+         "bootloaders": self.open_bootloaders, "history": self.open_history,
          "settings": self.open_settings}[key]()
 
     # ------------------------------------------------------------------ pages
@@ -304,6 +311,11 @@ class MainWindow(QMainWindow):
             self.open_board(card.board.id)
         self.bring_to_front()
         self.page._flash_local(path)
+
+    def open_bootloaders(self) -> None:
+        if self.page.busy():
+            return
+        self.stack.setCurrentWidget(self.bootloaders)
 
     def open_libraries(self) -> None:
         if self.page.busy():

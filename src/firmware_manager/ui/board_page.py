@@ -782,6 +782,14 @@ class BoardPage(QWidget):
 
         stale = built is not None and datetime.now().astimezone() - built > timedelta(minutes=30)
         extra = [f"Built {when(built)}."] if stale else []
+        if self.state.settings.transport == "stlink":
+            from ..image import bootloader_clash, load
+            try:
+                if bootloader_clash(load(Path(path))):
+                    extra.insert(0, "Starts at 0x08000000: replaces the bootloader. CAN programming needs "
+                                    "the bootloader installed again.")
+            except ImageError:
+                pass
         other = owner_board(Path(path), build.image, b, self.state.boards, self.state.releases)
         if other is not None:   # e.g. the dash's build dropped on the VCU
             extra.insert(0, f"Possibly the wrong board: this file matches {other.name}.")

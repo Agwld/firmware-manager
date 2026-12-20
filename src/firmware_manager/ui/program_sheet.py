@@ -16,8 +16,9 @@ class ProgramSheet(Sheet):
     and stays open until the run ends. `start(note)` begins the run and returns it."""
 
     def __init__(self, what: str, board_name: str, start: Callable[[str], object], parent=None,
-                 warn: str = "", ask_note: bool = False):
-        super().__init__(f"Program {what} to {board_name}?", parent=parent, width=WIDTH)
+                 warn: str = "", ask_note: bool = False, title: str = "", go: str = "", done: str = ""):
+        super().__init__(title or f"Program {what} to {board_name}?", parent=parent, width=WIDTH)
+        self.done_text = done or "Programmed and verified."
         self.start_run, self.run, self.ok = start, None, None
         if warn:
             w = QLabel(warn)
@@ -30,7 +31,7 @@ class ProgramSheet(Sheet):
             self.add(self.note)
         self.body_box = self.add(SafetyOrLog(width=WIDTH - 56))
         self.cancel_btn = self.button("Cancel", self._cancel)
-        self.go_btn = self.button(f"Program {what}" if len(what) < 18 else "Program", self._go, primary=True)
+        self.go_btn = self.button(go or (f"Program {what}" if len(what) < 18 else "Program"), self._go, primary=True)
         self.go_btn.setMinimumWidth(self.go_btn.sizeHint().width() + 20)   # room for "Programming…"
         self.what = what
         for b in (self.cancel_btn, self.go_btn):   # hiding one never moves the other
@@ -52,7 +53,7 @@ class ProgramSheet(Sheet):
             self.note.setEnabled(False)
         self.body_box.begin()
         self.go_btn.setEnabled(False)
-        self.go_btn.setText("Programming…")
+        self.go_btn.setText("Installing…" if self.done_text.startswith("Installed") else "Programming…")
         self.cancel_btn.setText("Cancel")
         self.cancel_btn.setEnabled(True)
         self.cancel_btn.setVisible(True)
@@ -68,11 +69,12 @@ class ProgramSheet(Sheet):
         self.run, self.ok = None, ok
         from PySide6.QtWidgets import QApplication
         QApplication.alert(self)   # flash the taskbar if someone switched to another window
-        self.body_box.result(ok, "Programmed and verified." if ok else
-                             "Refused: the build overlaps the bootloader." if refused else
+        self.body_box.result(ok, self.done_text if ok else
+                             "Not started: " + msg.split(". ")[0].rstrip(".") + "." if refused else
                              "Cancelled." if cancelled else
                              "No response from the board. Check power and the connection." if silent else
-                             "Programming failed. The board is still in its bootloader.")
+                             ("Install failed. See the log." if self.done_text.startswith("Installed") else
+                              "Programming failed. The board is still in its bootloader."))
         self.go_btn.setEnabled(True)
         self.go_btn.setText("Done" if ok else "Try again")   # a retry is right here, same build
         self.go_btn.setVisible(not refused)   # the same file would only be refused again
