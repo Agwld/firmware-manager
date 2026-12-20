@@ -14,7 +14,7 @@ from PySide6.QtWidgets import (
     QScrollArea, QSizePolicy, QVBoxLayout, QWidget,
 )
 
-from ..config import TRANSPORTS, Board
+from ..config import LINK_NAMES, Board
 from . import terms, theme
 from .state import AppState
 
@@ -672,7 +672,7 @@ class RecentPanel(QFrame):
                 (names.get(r.board_id, r.board_id), P.fg, 500),
                 (self.state.describe(r)[0], P.muted, 400),
                 (r.user or "?", P.muted, 400),
-                (dict(TRANSPORTS).get(r.transport, r.transport), P.muted, 400),
+                (LINK_NAMES.get(r.transport, r.transport), P.muted, 400),
                 (when(r.finished_at), P.muted, 400),
                 (result, color, 500),
             ]

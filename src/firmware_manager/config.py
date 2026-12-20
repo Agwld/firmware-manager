@@ -215,6 +215,11 @@ TRANSPORTS = [
     ("net", "OTA"),
 ]
 
+# How a history record says a board was programmed: the links, plus one for versions someone
+# programmed without the app (an ST-Link from the IDE) and recorded afterwards from the board.
+EXTERNAL = "external"
+LINK_NAMES = {**dict(TRANSPORTS), EXTERNAL: "Outside the app"}
+
 BACKENDS = [
     ("libopenblt", "LibOpenBLT (built in)"),
     ("simulated", "Simulated (no hardware)"),

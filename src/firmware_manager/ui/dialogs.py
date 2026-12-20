@@ -19,7 +19,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..config import (
-    CAN_ID_LAST, TRANSPORTS, CAN_NODE_COUNT, KNOWN_CAN_DEVICES, Board, CanIds, Settings, can_pair_for_node, images_dir,
+    CAN_ID_LAST, LINK_NAMES, CAN_NODE_COUNT, KNOWN_CAN_DEVICES, Board, CanIds, Settings, can_pair_for_node, images_dir,
     node_of, user_data_dir, validate_boards,
 )
 from ..suites import IGNORE, IMAGE, Suite
@@ -832,7 +832,7 @@ class HistoryDialog(Sheet):
             version, tip, _st = state.describe(r)   # what the build is called now (tag, commit, local)
             vals = [when(r.finished_at), names.get(r.board_id, r.board_id),
                     version, "Verified" if r.success else "Failed",
-                    dict(TRANSPORTS).get(r.transport, r.transport), r.user, r.message]
+                    LINK_NAMES.get(r.transport, r.transport), r.user, r.message]
             for c, v in enumerate(vals):
                 it = QTableWidgetItem(v)
                 if c == 3:

@@ -778,3 +778,23 @@ def test_footer_says_sign_in_and_each_part_opens_its_thing(window, monkeypatch):
     for part in ("sync", "link", "target"):
         window.footer.clicked.emit(part)
     assert opened == ["settings", "settings", "packages"]
+
+
+def test_record_a_version_programmed_outside_the_app(window, monkeypatch):
+    from firmware_manager.bus import Reported
+    from firmware_manager.ui import board_page
+
+    st = window.state
+    st.history.record("vcu", "v1.0.0", "VCU.srec", "x", "can", "simulated", True)
+    st.apply_probe({"vcu": Reported(0, "v1.1.0", "ab12c", True)})   # someone used an ST-Link
+    assert st.off_tool("vcu")
+    window.open_board("vcu")
+    page = window.page
+    assert "Record it" in page.current_lbl.text()
+    monkeypatch.setattr(board_page.Sheet, "exec", lambda self: board_page.QDialog.Accepted)
+    page._record_external()
+    assert not st.off_tool("vcu") and st.version_on_car("vcu") == "v1.1.0"
+    rec = st.history.current("vcu")
+    assert rec.transport == "external" and "ab12c" in rec.message
+    page._show_tab(1)
+    assert page.hist.item(0, 3).text() == "Outside the app"

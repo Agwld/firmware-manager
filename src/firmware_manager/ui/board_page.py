@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (
     QPushButton, QStackedWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
-from ..config import KNOWN_CAN_DEVICES, TRANSPORTS
+from ..config import EXTERNAL, KNOWN_CAN_DEVICES, LINK_NAMES, TRANSPORTS
 from ..github import BUILD_FAILED, CHECKS_FAILED, CHECKS_RUNNING, CHECKS_TEXT, GitHubClient, Release
 from ..image import ImageError
 from ..localbuild import LocalBuild, inspect, latest_build
@@ -130,6 +130,7 @@ class BoardPage(QWidget):
         meta = QHBoxLayout()
         meta.setSpacing(18)
         meta.addWidget(self.pill)
+        self.current_lbl.linkActivated.connect(lambda _href: self._record_external())
         meta.addWidget(self.current_lbl)
         meta.addStretch()
         info.addLayout(meta)
@@ -327,7 +328,9 @@ class BoardPage(QWidget):
             tip = (f"Build {rep.commit}" + (" with uncommitted changes" if rep.dirty else "")) if rep.commit else ""
             if self.state.off_tool(b.id):
                 text += (f"<span style='color:{theme.BAD}'>&nbsp;&nbsp;not what the records say"
-                         f"{f' ({self.state.describe(cur)[0]})' if cur else ''}</span>")
+                         f"{f' ({self.state.describe(cur)[0]})' if cur else ''}</span>"
+                         f"&nbsp;&nbsp;<a href='record' style='color:{theme.accent_text()}; "
+                         f"text-decoration:none'>Record it</a>")
         elif cur:
             # the pill already says what kind of local build it is: here the base commit and branch
             name, tip, _state = self.state.describe(cur)
@@ -479,7 +482,7 @@ class BoardPage(QWidget):
             name, tip, _st = self.state.describe(r)
             vals = [
                 when(r.finished_at), name,
-                "Verified" if r.success else "Failed", dict(TRANSPORTS).get(r.transport, r.transport),
+                "Verified" if r.success else "Failed", LINK_NAMES.get(r.transport, r.transport),
                 r.user, r.message,
             ]
             for c, v in enumerate(vals):
@@ -612,6 +615,25 @@ class BoardPage(QWidget):
             return
         self._program(r.tag, r, lambda _note: FlashRun(b, self.state.settings, self.state.history, release=r,
                                                        asset=asset))
+
+    def _record_external(self) -> None:
+        """Someone programmed the board without the app (an ST-Link from the IDE): add what the
+        board reports to the history, so the team's records match the car again."""
+        b = self.board
+        rep = self.state.reported.get(b.id) if b else None
+        if not rep:
+            return
+        sheet = Sheet(f"Record {rep.version} on the {b.name}?", parent=self, width=480)
+        sheet.button("Cancel", sheet.reject)
+        sheet.button("Record", sheet.accept, primary=True)
+        if sheet.exec() != QDialog.Accepted:
+            return
+        what = rep.version + (f" (build {rep.commit}{', uncommitted changes' if rep.dirty else ''})"
+                              if rep.commit else "")
+        self.state.history.record(b.id, rep.version, "", "", EXTERNAL, EXTERNAL, True,
+                                  f"Programmed outside the app; recorded from what the board reports: {what}")
+        self.state.history_changed.emit(b.id)
+        self.state.sync()
 
     def _version_menu(self, pos) -> None:
         row = self.table.rowAt(pos.y())
