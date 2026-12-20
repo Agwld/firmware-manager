@@ -20,6 +20,8 @@ from . import terms
 from .workers import CallJob, ReleasesJob
 
 SYNC_INTERVAL_MS = 5 * 60 * 1000
+RELEASES_INTERVAL_MS = 10 * 60 * 1000   # look for new builds now and then, so nobody has to
+BUILDING_POLL_MS = 60 * 1000            # while GitHub builds a commit, look every minute
 _FRIENDLY = {BOARDS_PATH: "the board list", SUITES_PATH: f"the {terms.sets_}", LIBRARIES_PATH: "tools and libraries"}
 BUS_INTERVAL_MS = 10 * 1000
 
@@ -59,6 +61,13 @@ class AppState(QObject):
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.sync)
         self.timer.start(SYNC_INTERVAL_MS)
+        self._quiet: set[str] = set()   # boards refreshed by a timer: no message if GitHub can't be reached
+        self.rel_timer = QTimer(self)
+        self.rel_timer.timeout.connect(lambda: self.refresh_releases(quiet=True))
+        self.rel_timer.start(RELEASES_INTERVAL_MS)
+        self.build_timer = QTimer(self)
+        self.build_timer.timeout.connect(self._poll_building)
+        self.build_timer.start(BUILDING_POLL_MS)
         # live view of the bus ------------------------------------------------
         self.adapters: list | None = None      # plugged-in adapters, None = can't tell
         self.reported: dict = {}               # board_id -> bus.Reported, from the last probe
@@ -269,12 +278,14 @@ class AppState(QObject):
                   lambda exc: self.message.emit(f"Could not save the firmware file to the shared repo: {exc}"))
 
     # releases ----------------------------------------------------------------
-    def refresh_releases(self, board_id: str | None = None) -> None:
+    def refresh_releases(self, board_id: str | None = None, quiet: bool = False) -> None:
         targets = [self.board(board_id)] if board_id else list(self.boards)
         for b in targets:
             if b is None or b.id in self.loading:
                 continue
             self.loading.add(b.id)
+            if quiet:
+                self._quiet.add(b.id)
             job = ReleasesJob(b, self.settings)
             job.signals.done.connect(self._on_releases)
             job.signals.failed.connect(self._on_releases_failed)
@@ -283,7 +294,29 @@ class AppState(QObject):
             self.pool.start(job)
             self.releases_changed.emit(b.id)
 
+    def _poll_building(self) -> None:
+        """Boards with a commit GitHub is still building or checking: look again."""
+        from ..github import BUILDING, CHECKS_RUNNING
+
+        for bid, rels in list(self.releases.items()):
+            if any(r.checks in (BUILDING, CHECKS_RUNNING) for r in (rels or [])[:20]):   # recent ones only
+                self.refresh_releases(bid, quiet=True)
+
+    def _announce_builds(self, board_id: str, old: list, new: list) -> None:
+        """Say when a commit someone may be waiting for has finished building on GitHub."""
+        from ..github import BUILD_FAILED, BUILDING
+
+        was = {r.commit for r in old or [] if r.checks == BUILDING and r.commit}
+        b = self.board(board_id)
+        for r in new:
+            if r.commit in was and r.checks != BUILDING:
+                name = b.name if b else board_id
+                self.message.emit(f"{name}: {r.tag} failed to build on GitHub." if r.checks == BUILD_FAILED
+                                  else f"{name}: {r.tag} is built and ready to program.")
+
     def _on_releases(self, board_id: str, releases: list) -> None:
+        self._announce_builds(board_id, self.releases.get(board_id), releases)
+        self._quiet.discard(board_id)
         self.loading.discard(board_id)
         self.releases[board_id] = releases
         self.release_errors.pop(board_id, None)
@@ -298,7 +331,9 @@ class AppState(QObject):
         self.release_errors[board_id] = msg
         self.releases.setdefault(board_id, None)
         self._reap()
-        if board_id not in self.releases_saved:   # with a saved list the page says it's offline
+        quiet = board_id in self._quiet
+        self._quiet.discard(board_id)
+        if board_id not in self.releases_saved and not quiet:   # with a saved list the page says it's offline
             self.message.emit(msg)
         self.releases_changed.emit(board_id)
 

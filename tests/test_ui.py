@@ -853,3 +853,20 @@ def test_progress_says_roughly_how_long_is_left(qtbot, monkeypatch):
     assert box.pct.text() == "50%  ·  about 10 s left"
     box.progress("Verifying", 10)   # a new phase times itself
     assert box.pct.text() == "10%"
+
+
+def test_says_when_a_commit_finishes_building_and_polls_while_it_builds(window, monkeypatch):
+    from dataclasses import replace
+
+    st = window.state
+    base = st.releases["vcu"][0]
+    building = replace(base, tag="c0ffee1", name="", kind="build", commit="c" * 40, checks="building", assets=[])
+    st.releases["vcu"] = [building, base]
+    polled = []
+    monkeypatch.setattr(type(st), "refresh_releases", lambda self, bid=None, quiet=False: polled.append((bid, quiet)))
+    st._poll_building()
+    assert polled == [("vcu", True)]
+    said = []
+    st.message.connect(said.append)
+    st._on_releases("vcu", [replace(building, checks="", assets=base.assets), base])
+    assert said == ["VCU: c0ffee1 is built and ready to program."]
