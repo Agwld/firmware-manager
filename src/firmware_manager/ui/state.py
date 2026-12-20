@@ -387,6 +387,25 @@ class AppState(QObject):
                     out.append((b, None, suite.images[bid]))
         return out
 
+    def ready_offline(self, suite) -> bool:
+        """Every file the package needs is on this PC, so it loads with no internet."""
+        from ..github import is_cached
+
+        for bid in suite.boards():
+            b, entry = self.board(bid), suite.wanted(bid)
+            if b is None:
+                continue
+            if entry.startswith(IMAGE):
+                if self._kept(entry[len(IMAGE):]) is None:
+                    return False
+                continue
+            rel = self.find_release(bid, entry)
+            asset = rel.pick_asset(b.asset) if rel else None
+            kept = suite.images.get(bid)
+            if not ((asset is not None and is_cached(b.repo, rel, asset)) or (kept and self._kept(kept))):
+                return False
+        return bool(suite.boards())
+
     def keep_package(self, suite) -> None:
         """Keep the exact file of every GitHub build in a package, by its image hash: on this PC
         and in the shared repo. GitHub deletes CI build files after 90 days and only lists recent

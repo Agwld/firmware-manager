@@ -231,11 +231,9 @@ class GitHubClient:
 
         Zip assets are unpacked and the first .srec inside is returned.
         """
-        cache = cache_dir() / repo.replace("/", "__") / _safe(release.tag)
-        cache.mkdir(parents=True, exist_ok=True)
-        artifact = "/actions/artifacts/" in asset.download_url   # a CI artifact always comes zipped
-        target = cache / (_safe(asset.name) + (".zip" if artifact else ""))
-        if not (target.exists() and (artifact or target.stat().st_size == asset.size)):
+        target, artifact = _cache_target(repo, release, asset)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        if not is_cached(repo, release, asset):
             resp = self.session.get(
                 asset.download_url,
                 headers={"Accept": "application/vnd.github+json" if artifact else "application/octet-stream"},
@@ -370,6 +368,22 @@ def merge_builds(releases: list[Release], builds: list[Release]) -> list[Release
     out += [b for b in builds if b.commit not in used]
     out.sort(key=lambda r: r.built_at or r.published_at or _EPOCH, reverse=True)
     return out
+
+
+def _cache_target(repo: str, release: Release, asset: Asset) -> tuple[Path, bool]:
+    """Where a download is kept, and whether it's a CI artifact (always a zip)."""
+    artifact = "/actions/artifacts/" in asset.download_url
+    cache = cache_dir() / repo.replace("/", "__") / _safe(release.tag)
+    return cache / (_safe(asset.name) + (".zip" if artifact else "")), artifact
+
+
+def is_cached(repo: str, release: Release, asset: Asset) -> bool:
+    """Whether the file is already on this PC (programs with no internet)."""
+    target, artifact = _cache_target(repo, release, asset)
+    try:
+        return target.exists() and (artifact or target.stat().st_size == asset.size)
+    except OSError:
+        return False
 
 
 def releases_to_json(releases: list[Release]) -> str:

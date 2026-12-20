@@ -731,7 +731,11 @@ class SuitesDialog(Sheet):
             name = QLabel(f"<span style='font-weight:600; font-size:{theme.SUB}pt'>{s.name}</span>{chip}")
             v.addWidget(name)
             n = len(s.boards())
-            meta = QLabel(f"{n} board{'s' if n != 1 else ''}  ·  made {_made(s.created)}")
+            offline = self.state.ready_offline(s)
+            meta = QLabel(f"{n} board{'s' if n != 1 else ''}  ·  made {_made(s.created)}"
+                          + ("  ·  ready offline" if offline else ""))
+            if offline:
+                meta.setToolTip("Every file is on this PC, so it loads without internet.")
             meta.setObjectName("muted")
             meta.setToolTip("\n".join(f"{self.state.board(b).name}: {s.label(b)}" for b in s.boards()
                                       if self.state.board(b)))

@@ -892,3 +892,29 @@ def test_build_linked_over_the_bootloader_is_refused_before_anything_is_erased(w
     assert not ok and "starts at 0x08000000" in msg and "0x08008000" in msg
     assert not any(isinstance(x, str) and "Connecting" in x for x in seen)
     assert st.history.current("vcu") is None and not st.history.for_board("vcu")   # nothing recorded
+
+
+def test_packages_list_says_when_a_package_is_ready_offline(window, qtbot, srec, monkeypatch):
+    from firmware_manager.github import GitHubClient
+    from firmware_manager.ui.dialogs import SuitesDialog
+
+    st = window.state
+    st.releases["vcu"][0].assets[0].size = srec().stat().st_size
+    s = st.suites.upsert(Suite(id="", name="Launch control", versions={"vcu": "v1.0.0"}))
+    assert not st.ready_offline(s)
+    fw = srec()
+
+    class Resp:
+        ok, status_code = True, 200
+
+        def iter_content(self, n):
+            yield fw.read_bytes()
+    monkeypatch.setattr("requests.Session.get", lambda *a, **k: Resp())
+    rel = st.releases["vcu"][0]
+    GitHubClient("").download("sufst/vcu", rel, rel.assets[0])
+    assert st.ready_offline(s)
+    dlg = SuitesDialog(st, window)
+    from PySide6.QtWidgets import QLabel
+    texts = [w.text() for w in dlg.findChildren(QLabel)]
+    assert any("ready offline" in t for t in texts)
+    dlg.close()
