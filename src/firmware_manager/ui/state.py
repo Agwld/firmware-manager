@@ -770,7 +770,8 @@ class AppState(QObject):
         return f"Car matches {suite.name}" if kind == "matches" else f"Changed since {suite.name}"
 
     def newer_builds(self, board_id: str) -> int:
-        """How many CI builds or releases are newer than what's on the board (0 if unknown)."""
+        """How many CI builds (on the car build's branch) or releases are newer than what's on the
+        board (0 if unknown)."""
         have = self.version_on_car(board_id)
         rels = self.releases.get(board_id) or []
         cur = self.find_release(board_id, have) if have else None
@@ -782,6 +783,8 @@ class AppState(QObject):
                 return n
             if not r.usable:   # a failed or unfinished build isn't something to move to
                 continue
+            if cur.branch and r.kind == "build" and r.branch and r.branch != cur.branch:
+                continue   # someone's feature branch isn't "newer" than what's on the car's branch
             key = r.commit or r.tag
             if key not in seen:
                 seen.add(key)

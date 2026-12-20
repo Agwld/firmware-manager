@@ -918,3 +918,16 @@ def test_packages_list_says_when_a_package_is_ready_offline(window, qtbot, srec,
     texts = [w.text() for w in dlg.findChildren(QLabel)]
     assert any("ready offline" in t for t in texts)
     dlg.close()
+
+
+def test_newer_builds_only_counts_the_car_builds_branch(window):
+    from dataclasses import replace
+
+    st = window.state
+    base = st.releases["vcu"][0]
+    car = replace(base, tag="aaaaaaa", name="", kind="build", commit="a" * 40, branch="main")
+    newer_main = replace(car, tag="bbbbbbb", commit="b" * 40)
+    feature = replace(car, tag="ccccccc", commit="c" * 40, branch="driverless")
+    st.releases["vcu"] = [feature, newer_main, car]
+    st.history.record("vcu", "aaaaaaa", "VCU.srec", "x", "can", "simulated", True)
+    assert st.newer_builds("vcu") == 1
