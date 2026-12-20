@@ -23,6 +23,7 @@ def main(argv: list[str] | None = None) -> int:
     QGuiApplication.setHighDpiScaleFactorRoundingPolicy(Qt.HighDpiScaleFactorRoundingPolicy.PassThrough)
     app = QApplication([sys.argv[0], *qt_args])
     app.setEffectEnabled(Qt.UI_FadeTooltip, True)   # tooltips fade in instead of popping
+    app.setEffectEnabled(Qt.UI_FadeMenu, True)        # and menus
     app.setApplicationName(APP_NAME)
     app.setStyle("Fusion")
 

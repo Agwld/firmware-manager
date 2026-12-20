@@ -9,7 +9,7 @@ from ..config import APP_NAME, KNOWN_CAN_DEVICES, TRANSPORTS
 from . import terms, theme
 from .batch import BatchFlashDialog
 from .board_page import BoardPage
-from .chrome import Background, Footer, Header, ResizeGrips, WindowEdge
+from .chrome import Background, Footer, Header, ResizeGrips, ThemeFade, WindowEdge
 from .dialogs import BoardDialog, HistoryDialog, SettingsDialog, SuitesDialog
 from .home import HomePage
 from .libraries import LibrariesPage
@@ -53,6 +53,7 @@ class MainWindow(QMainWindow):
         cl.addWidget(self.footer)
         self.setCentralWidget(central)
         self.edge = WindowEdge(central)
+        self.edge.setup()
         self.grips = ResizeGrips(self)
 
         self.home.open_board.connect(self.open_board)
@@ -88,7 +89,7 @@ class MainWindow(QMainWindow):
         if e.type() == QEvent.WindowStateChange:
             self.grips.place()
             self.header.win_buttons["max"].update()
-            self.edge.update()   # the window edge shows only when not maximised
+            self.edge.reshape()   # rounded with an edge only when not maximised
 
     def _bus_changed(self) -> None:
         self.home.refresh_all()
@@ -130,13 +131,18 @@ class MainWindow(QMainWindow):
     def set_mode(self, mode: str) -> None:
         self.state.settings.theme = mode
         self.state.settings.save()
+        fade = ThemeFade(self) if self.isVisible() else None
         theme.apply(QApplication.instance(), mode)
+        self.edge.setup()
         self.header.refresh()
         self.footer.restyle()
         self._update_footer()
         self.home.restyle()
         self.page.restyle()
         self.centralWidget().update()
+        if fade:
+            fade.raise_()
+            fade.start()
 
     def _nav(self, key: str) -> None:
         {"packages": self.open_packages, "libraries": self.open_libraries, "history": self.open_history,

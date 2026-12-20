@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import QPointF, QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPen, QPixmap, QRadialGradient
+import sys
+
+from PySide6.QtCore import QEasingCurve, QPointF, QRectF, Qt, QVariantAnimation, Signal
+from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap, QRadialGradient, QRegion
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QWidget
 
 from . import theme
@@ -52,31 +54,127 @@ class Background(QWidget):
             p.fillRect(r, glow)
 
 
-class WindowEdge(QWidget):
-    """A thin edge round the whole window when it isn't maximised, drawn on top of everything
-    (the carbon bars included) so it's clear where the window ends. Clicks go through it."""
+RADIUS = 8   # window and dialog corners when not maximised
 
-    def __init__(self, parent: QWidget):
+
+def native_round(w: QWidget, edge: str) -> bool:
+    """Ask Windows 11 to round `w`'s corners and draw its thin edge in `edge` colour. This is the
+    system's own anti-aliased rounding, so it costs nothing when drawing or resizing; Windows also
+    squares the corners off by itself when the window is maximised. False where it isn't available
+    (Windows 10, other systems): then `MaskedCorners` rounds the window instead."""
+    if sys.platform != "win32":
+        return False
+    try:
+        import ctypes
+        from ctypes import wintypes
+        hwnd = wintypes.HWND(int(w.winId()))
+        dwm = ctypes.windll.dwmapi
+        pref = ctypes.c_int(2)                      # DWMWA_WINDOW_CORNER_PREFERENCE = DWMWCP_ROUND
+        if dwm.DwmSetWindowAttribute(hwnd, 33, ctypes.byref(pref), 4) != 0:
+            return False
+        c = QColor(edge)
+        colour = ctypes.c_uint(c.red() | (c.green() << 8) | (c.blue() << 16))
+        dwm.DwmSetWindowAttribute(hwnd, 34, ctypes.byref(colour), 4)   # DWMWA_BORDER_COLOR
+        return True
+    except Exception:  # noqa: BLE001 - old Windows: fall back to the mask
+        return False
+
+
+def rounded_region(w: QWidget) -> QRegion:
+    path = QPainterPath()
+    path.addRoundedRect(QRectF(w.rect()), RADIUS, RADIUS)
+    return QRegion(path.toFillPolygon().toPolygon())
+
+
+class WindowEdge(QWidget):
+    """Where Windows can't round the window itself: rounds it with a mask and draws a thin edge
+    round it when it isn't maximised, on top of everything (the carbon bars included) so it's
+    clear where the window ends. Clicks go through it. Does nothing where Windows draws the edge."""
+
+    def __init__(self, parent: QWidget, edge_attr: str = "window_edge"):
         super().__init__(parent)
+        self.edge_attr = edge_attr
+        self.native = False
         self.setAttribute(Qt.WA_TransparentForMouseEvents)
         self.setAttribute(Qt.WA_NoSystemBackground)
         parent.installEventFilter(self)
         self.setGeometry(parent.rect())
         self.raise_()
 
+    def colour(self) -> str:
+        return getattr(theme.P, self.edge_attr)
+
+    def setup(self) -> None:
+        """Call once the window exists, and again after the theme changes."""
+        self.native = native_round(self.window(), self.colour())
+        self.setVisible(not self.native)
+        self.reshape()
+
+    def _plain(self) -> bool:
+        win = self.window()
+        return win.isMaximized() or win.isFullScreen()
+
+    def reshape(self) -> None:
+        win = self.window()
+        if self.native or not win.isWindow():
+            return
+        if self._plain():
+            win.clearMask()
+        else:
+            win.setMask(rounded_region(win))
+        self.update()
+
     def eventFilter(self, obj, e):
         if e.type() in (e.Type.Resize, e.Type.ChildAdded):
             self.setGeometry(obj.rect())
             self.raise_()
+            if e.type() == e.Type.Resize:
+                self.reshape()
         return False
 
     def paintEvent(self, _e):
-        win = self.window()
-        if win.isMaximized() or win.isFullScreen():
+        if self.native or self._plain():
             return
         p = QPainter(self)
-        p.setPen(QPen(theme.qcolor(theme.P.window_edge), 1))
-        p.drawRect(self.rect().adjusted(0, 0, -1, -1))
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(QPen(theme.qcolor(self.colour()), 1))
+        p.drawRoundedRect(QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5), RADIUS, RADIUS)
+        p.end()
+
+
+class ThemeFade(QWidget):
+    """Cross-fade between light and dark: a picture of the window as it was is laid over the
+    window, the new theme is applied underneath, and the picture fades out. Only a picture is
+    being drawn while it fades, so it stays smooth."""
+
+    def __init__(self, window: QWidget, duration: int = 260):
+        host = window.centralWidget() if hasattr(window, "centralWidget") else window
+        super().__init__(host)
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self._pm = host.grab()
+        self._a = 1.0
+        self.setGeometry(host.rect())
+        self.raise_()
+        self.show()
+        self.anim = QVariantAnimation(self)
+        self.anim.setDuration(duration)
+        self.anim.setStartValue(1.0)
+        self.anim.setEndValue(0.0)
+        self.anim.setEasingCurve(QEasingCurve.InOutQuad)
+        self.anim.valueChanged.connect(self._step)
+        self.anim.finished.connect(self.deleteLater)
+
+    def start(self) -> None:
+        self.anim.start()
+
+    def _step(self, v) -> None:
+        self._a = float(v)
+        self.update()
+
+    def paintEvent(self, _e):
+        p = QPainter(self)
+        p.setOpacity(self._a)
+        p.drawPixmap(0, 0, self._pm)
         p.end()
 
 

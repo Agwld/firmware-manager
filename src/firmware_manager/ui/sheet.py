@@ -287,6 +287,28 @@ class Sheet(QDialog):
             c = par.geometry().center()
             self.move(c.x() - self.width() // 2, c.y() - self.height() // 2)
         self.setWindowOpacity(0.0)
+        self._faded = False
+        if not getattr(self, "_rounded", False):
+            from .chrome import native_round
+            self._rounded = True
+            self._native = native_round(self, theme.P.card_line)
+            self.setProperty("native", self._native)   # Windows draws the edge: drop the stylesheet one
+            self.style().unpolish(self)
+            self.style().polish(self)
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        if not getattr(self, "_native", False):        # no system rounding: round with a mask
+            from .chrome import rounded_region
+            self.setMask(rounded_region(self))
+
+    def paintEvent(self, e):
+        super().paintEvent(e)
+        if not getattr(self, "_faded", True):
+            # Fade only once the first frame is drawn: busy sheets (history, packages) take
+            # longer than the fade to paint, so starting earlier made them just pop up.
+            self._faded = True
+            QTimer.singleShot(0, self._fade.start)
 
     def exec(self) -> int:
         self._prepare()
@@ -304,11 +326,17 @@ class Sheet(QDialog):
             c = par.geometry().center()
             self.move(c.x() - self.width() // 2, c.y() - self.height() // 2)
         self._fade = QPropertyAnimation(self, b"windowOpacity", self)
-        self._fade.setDuration(140)
+        self._fade.setDuration(160)
         self._fade.setStartValue(0.0)
         self._fade.setEndValue(1.0)
         self._fade.setEasingCurve(QEasingCurve.OutCubic)
-        QTimer.singleShot(0, self._fade.start)
+        QTimer.singleShot(150, self._fade_anyway)
+
+    def _fade_anyway(self) -> None:
+        """In case no paint arrives while the sheet is invisible."""
+        if not self._faded:
+            self._faded = True
+            self._fade.start()
 
     def button(self, text: str, slot=None, primary: bool = False, danger: bool = False,
                left: bool = False) -> QPushButton:

@@ -238,7 +238,8 @@ QCheckBox {{ background: transparent; spacing: 8px; }}
 QCheckBox::indicator {{ width: 16px; height: 16px; border-radius: 2px; border: 1px solid {P.line};
     background: {P.field}; }}
 QCheckBox::indicator:checked {{ background: {ACCENT}; border-color: {ACCENT}; image: url("{check}"); }}
-QDialog#sheet {{ background: {P.bg}; border: 1px solid {P.card_line}; }}
+QDialog#sheet {{ background: {P.bg}; border: 1px solid {P.card_line}; border-radius: 8px; }}
+QDialog#sheet[native="true"] {{ border: none; border-radius: 0; }}
 QPushButton#sheetClose {{ border: none; border-radius: 4px; padding: 0; color: {P.muted}; font-size: 11pt;
     font-weight: 500; }}
 QPushButton#sheetClose:hover {{ background: {P.hover}; color: {P.fg}; }}
