@@ -482,6 +482,45 @@ class AppState(QObject):
                     self.save_binary(build.image, kept)
         return Suite(id="", name=name, versions=versions, labels=labels)
 
+    def export_package(self, suite, dest) -> list[str]:
+        """Write a zip with every board's firmware file in the package, plus manifest.json saying
+        which board, build, commit and image hash each one is. Runs on a worker thread. Returns
+        the boards that couldn't be included (with why)."""
+        import json
+        import zipfile
+
+        from ..github import GitHubClient, _safe
+        from ..image import hash_file
+        from ..suites import IMAGE
+
+        gh = GitHubClient(self.settings.github_token)
+        manifest, missing = {"package": suite.name, "made": suite.created, "boards": []}, []
+        with zipfile.ZipFile(dest, "w", zipfile.ZIP_DEFLATED) as z:
+            for bid in suite.boards():
+                b = self.board(bid)
+                if b is None:
+                    continue
+                entry, label = suite.wanted(bid), suite.label(bid)
+                try:
+                    if entry.startswith(IMAGE):
+                        path, commit = self.fetch_binary(entry[len(IMAGE):]), self.build_for_image(
+                            entry[len(IMAGE):]).commit
+                    else:
+                        rel = self.find_release(bid, entry)
+                        asset = rel.pick_asset(b.asset) if rel else None
+                        if asset is None:
+                            raise RuntimeError("build not found" if rel is None else "no firmware file")
+                        path, commit, label = gh.download(b.repo, rel, asset), rel.commit, rel.tag
+                except Exception as exc:  # noqa: BLE001 - one missing board shouldn't stop the rest
+                    missing.append(f"{b.name}: {exc}")
+                    continue
+                name = f"{_safe(b.name)}__{_safe(label)}{Path(path).suffix.lower()}"
+                z.write(path, name)
+                manifest["boards"].append({"board": b.name, "id": bid, "build": label, "commit": commit,
+                                           "repo": b.repo, "file": name, "image": hash_file(path)})
+            z.writestr("manifest.json", json.dumps(manifest, indent=2))
+        return missing
+
     def build_for_image(self, image_hash: str):
         """The provenance recorded the last time this exact image was programmed."""
         from ..localbuild import LocalBuild

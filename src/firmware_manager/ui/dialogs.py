@@ -678,17 +678,37 @@ def _first_line_of(r) -> str:
 
 
 def save_car_as_package(state, parent) -> bool:
-    """Name it, then save exactly what's on the car as a package."""
-    sheet = Sheet(f"Save the car as a {terms.set_}", parent=parent, width=480)
+    """Name it, tick the boards it should cover, then save exactly what's on them. Unticked boards
+    are left as they are whenever the package is loaded."""
+    sheet = Sheet(f"Save the car as a {terms.set_}", parent=parent, width=520)
     box = Section()
     name = box.row("name", "Name", QLineEdit())
     name.setPlaceholderText("e.g. Testing 14 Dec, all good")
     sheet.add(box)
+    snap = state.snapshot("")
+    boards = Section("Boards")
+    ticks: dict[str, QCheckBox] = {}
+    for b in state.boards:
+        entry = snap.wanted(b.id)
+        t = QCheckBox(b.name)
+        t.setChecked(entry is not None)
+        t.setEnabled(entry is not None)   # nothing recorded: nothing to save
+        what = QLabel(snap.label(b.id) if entry else "Nothing programmed yet")
+        what.setObjectName("muted")
+        r = boards.grid.rowCount()
+        boards.grid.addWidget(t, r, 0)
+        boards.grid.addWidget(what, r, 1)
+        ticks[b.id] = t
+    sheet.add(boards)
     sheet.button("Cancel", sheet.reject)
     sheet.button("Save", sheet.accept, primary=True)
     if sheet.exec() != Sheet.Accepted or not name.text().strip():
         return False
     suite = state.snapshot(name.text().strip())
+    for bid, t in ticks.items():
+        if not t.isChecked():
+            suite.versions[bid] = IGNORE
+            suite.labels.pop(bid, None)
     state.suites.upsert(suite)
     state.suites.active_id = suite.id
     state.suites_edited(f"Save the car as {terms.set_} {suite.name}")
@@ -749,6 +769,7 @@ class SuitesDialog(Sheet):
             load.setSizePolicy(sp)
             h.addWidget(load)
             load.setVisible(bool(changes))   # after it's in the row: shown on its own it'd be a window
+            h.addWidget(_link_button("Download", lambda _c=False, sid=s.id: self._download(sid)))
             h.addWidget(_link_button("Edit", lambda _c=False, sid=s.id: self._edit(sid)))
             h.addWidget(_link_button("Delete", lambda _c=False, sid=s.id: self._delete(sid)))
             lay.addWidget(info, i, 0)
@@ -773,6 +794,24 @@ class SuitesDialog(Sheet):
         s = self.state.suites.get(sid)
         if s:
             self._open_editor(Suite(**{**s.__dict__, "versions": dict(s.versions), "labels": dict(s.labels)}))
+
+    def _download(self, sid: str) -> None:
+        s = self.state.suites.get(sid)
+        if not s:
+            return
+        import re
+        path, _ = QFileDialog.getSaveFileName(self, f"Download {s.name}",
+                                              re.sub(r"[^A-Za-z0-9._ -]", "_", s.name) + ".zip", "Zip (*.zip)")
+        if not path:
+            return
+        self.state.message.emit(f"Downloading {s.name}…")
+        top = self.parentWidget() or self   # this sheet may be closed before the download ends
+        self.state._run(
+            lambda: self.state.export_package(s, path),
+            lambda missing: notify(top, f"{s.name} downloaded",
+                                   f"Saved to {path}" + ("\n\nLeft out:\n" + "\n".join(missing) if missing else ""),
+                                   "error" if missing else "ok"),
+            lambda exc: notify(top, "Couldn't download the package", str(exc), "error"))
 
     def _load(self, sid: str) -> None:
         self.loaded = sid

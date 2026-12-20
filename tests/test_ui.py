@@ -456,3 +456,26 @@ def test_load_package_with_a_kept_local_build(window, qtbot, srec):
     qtbot.waitUntil(lambda: not dlg.busy(), timeout=20000)
     assert dlg.results["vcu"] == "ok", dlg.results
     assert st.car_state()[0] == "matches"
+
+
+def test_download_package_as_zip(window, srec, monkeypatch, tmp_path):
+    import json
+    import zipfile
+
+    from firmware_manager.image import hash_file
+    from firmware_manager.localbuild import LocalBuild
+
+    st = window.state
+    fw = srec()
+    monkeypatch.setattr("firmware_manager.github.GitHubClient.download", lambda *a, **k: fw)
+    image = hash_file(fw)
+    st.save_binary(image, fw)
+    st.history.record("dash", "local:abc1234", fw.name, "x", "usb", "simulated", True,
+                      build=LocalBuild("local", "abc1234" + "0" * 33, "main", True, image=image).dumps())
+    suite = Suite(id="", name="Track day", versions={"vcu": "v1.0.0", "dash": "image:" + image})
+    missing = st.export_package(suite, tmp_path / "p.zip")
+    assert missing == []
+    with zipfile.ZipFile(tmp_path / "p.zip") as z:
+        man = json.loads(z.read("manifest.json"))
+        assert {b["id"] for b in man["boards"]} == {"vcu", "dash"}
+        assert all(b["file"] in z.namelist() for b in man["boards"])
