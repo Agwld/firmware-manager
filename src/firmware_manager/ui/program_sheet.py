@@ -6,7 +6,7 @@ from typing import Callable
 
 from PySide6.QtWidgets import QLabel, QLineEdit
 
-from .sheet import SafetyOrLog, Sheet
+from .sheet import SafetyOrLog, Section, Sheet
 
 WIDTH = 540
 
@@ -16,10 +16,18 @@ class ProgramSheet(Sheet):
     and stays open until the run ends. `start(note)` begins the run and returns it."""
 
     def __init__(self, what: str, board_name: str, start: Callable[[str], object], parent=None,
-                 warn: str = "", ask_note: bool = False, title: str = "", go: str = "", done: str = ""):
+                 warn: str = "", ask_note: bool = False, title: str = "", go: str = "", done: str = "",
+                 info: list[tuple[str, str]] | None = None):
         super().__init__(title or f"Program {what} to {board_name}?", parent=parent, width=WIDTH)
         self.done_text = done or "Programmed and verified."
         self.start_run, self.run, self.ok = start, None, None
+        if info:   # facts about the board, e.g. which bootloader it has
+            facts = Section()
+            for i, (label, value) in enumerate(info):
+                v = QLabel(value)
+                v.setWordWrap(True)
+                facts.row(f"info{i}", label, v)
+            self.add(facts)
         if warn:
             w = QLabel(warn)
             w.setObjectName("amberNote")   # amber: worth a second look, not an error
@@ -32,7 +40,11 @@ class ProgramSheet(Sheet):
         self.body_box = self.add(SafetyOrLog(width=WIDTH - 56))
         self.cancel_btn = self.button("Cancel", self._cancel)
         self.go_btn = self.button(go or (f"Program {what}" if len(what) < 18 else "Program"), self._go, primary=True)
-        self.go_btn.setMinimumWidth(self.go_btn.sizeHint().width() + 20)   # room for "Programming…"
+        busy = "Installing…" if self.done_text.startswith("Installed") else "Programming…"
+        label = self.go_btn.text()
+        self.go_btn.setText(busy)   # room for the busy text, so the button never resizes
+        self.go_btn.setMinimumWidth(self.go_btn.sizeHint().width() + 20)
+        self.go_btn.setText(label)
         self.what = what
         for b in (self.cancel_btn, self.go_btn):   # hiding one never moves the other
             sp = b.sizePolicy()

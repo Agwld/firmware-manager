@@ -1041,6 +1041,9 @@ def test_board_without_a_bootloader_is_flagged_and_installs(window, qtbot, tmp_p
     page._install_bootloader()
     qtbot.waitUntil(lambda: page.run is None, timeout=20000)
     assert sheets[0].go_btn.text() == "Done", sheets[0].body_box.log.toPlainText()
+    from PySide6.QtWidgets import QLabel
+    texts = [w.text() for w in sheets[0].findChildren(QLabel)]
+    assert "VCU bootloader" in texts and "None" in texts and "openblt_f7.elf" in texts and "0x7E5 / 0x7E6" in texts
     last = st.history.last_bootloader("vcu")
     assert last and last.tag == "bootloader:openblt_f7.elf" and last.transport == "stlink"
     assert st.history.current("vcu") is None   # the chip was erased: no application

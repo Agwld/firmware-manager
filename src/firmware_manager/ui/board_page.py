@@ -116,6 +116,10 @@ class BoardPage(QWidget):
         code.setToolTip("Open the board's firmware in VS Code. First use clones the repo and installs the tools.")
         code.clicked.connect(self._open_code)
         top.addWidget(code)
+        bl = QPushButton("Bootloader")
+        bl.setObjectName("link")
+        bl.clicked.connect(self._install_bootloader)
+        top.addWidget(bl)
         edit = QPushButton("Edit board")
         edit.setObjectName("link")
         edit.clicked.connect(lambda: self.board_id and self.edit_board.emit(self.board_id))
@@ -160,11 +164,6 @@ class BoardPage(QWidget):
         self.bl_lbl = QLabel()
         self.bl_lbl.setObjectName("amberNote")
         bh.addWidget(self.bl_lbl)
-        self.bl_btn = QPushButton("Install bootloader")
-        self.bl_btn.setObjectName("rowButton")
-        self.bl_btn.setCursor(Qt.PointingHandCursor)
-        self.bl_btn.clicked.connect(self._install_bootloader)
-        bh.addWidget(self.bl_btn)
         bh.addStretch()
         info.addWidget(self.bl_row)
         self.bl_row.hide()
@@ -889,9 +888,23 @@ class BoardPage(QWidget):
             self._start(run)
             return run
 
-        ProgramSheet("", b.name, start, parent=self, title=f"Install the bootloader on {b.name}?",
-                     go="Install bootloader", done="Installed and verified.",
-                     warn="Erases the whole chip, including the application.").exec()
+        kind, bl = st.bootloader_state(b.id)
+        last = st.history.last_bootloader(b.id)
+        if last is not None:
+            have = f"{last.tag.split(':', 1)[1]}, {last.started_at.astimezone():%d %b %Y}" + \
+                (f" by {last.user}" if last.user else "")
+        else:
+            have = "Not installed by this app" if kind == "unknown" else "None"
+        dev = st.board_device(b.id)
+        from ..bootloaders import FAMILIES
+        info = [("Installed", have),
+                ("Chip", FAMILIES.get(dev, "Read at install") if dev is not None else "Read at install"),
+                ("Latest file", bl.file if bl else "None for this chip"),
+                ("CAN IDs", f"0x{b.can.tx_id:X} / 0x{b.can.rx_id:X}")]
+        go = {"none": "Install", "outdated": "Update"}.get(kind, "Reinstall")
+        ProgramSheet("", b.name, start, parent=self, title=f"{b.name} bootloader", info=info,
+                     go=go, done="Installed and verified.",
+                     warn="Installing erases the whole chip, including the application.").exec()
 
     def _start(self, run: FlashRun) -> None:
         """Run it in the background; the programming dialog shows the progress."""
