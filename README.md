@@ -10,24 +10,34 @@ plugging in an ST-Link.
 
 ## What it does
 
-- **Home page.** A centred row of board cards (it becomes a carousel when there are more boards
-  than fit). Each card shows the board's picture, the version on the car and a status:
-  *Current*, *Update to vX*, *Last programming failed*, *Local build* or *No record*. Underneath are the
-  latest programming from the whole team and the active firmware package. Right-click a card to edit it.
-- **Light and dark mode**, switched from the header and remembered.
-- **Firmware manager per board.** Lists the board's GitHub releases with notes and assets. Program
-  any release, or a local `.srec` for testing. Progress, a full log and a cancel button are shown.
-  Downgrades and pre-releases ask for confirmation.
-- **Programming history.** Every attempt is recorded (version, file SHA-256, who, which PC, how, result)
-  and can be exported to CSV.
-- **Firmware packages.** A named set of versions the whole car should run, e.g. "FSG Endurance".
-  The home page shows which boards don't match the active package and programs them in one go.
-  "Snapshot car" makes a package from what is on the car now. (Stored as `suites.json`.)
+- **Home page.** A centred row of board cards (a carousel when there are more boards than fit).
+  Each card shows the board's picture, a live dot (answering on the bus or not), the version on
+  the board and a status: *Latest*, *N newer builds*, *Local build*, *Unrecorded version*, *Last
+  programming failed* or *No record*. Underneath: what the team programmed recently, and the **car
+  state** (matches a saved package, or what changed since the last one was loaded).
+- **Board page.** Every GitHub build of the board's repo (one per commit, from CI) and every tagged
+  release, newest first, with a branch filter. Commits that failed to build or failed checks are
+  marked and can't be tagged. Program any build, or your own local build. Right-click a version to
+  see what changed since the build on the car, or open it on GitHub.
+- **Program your build.** With the board's repo cloned through *Open code*, the board page offers
+  the newest build in the repo's build folder, and looks again whenever you come back to the app.
+  From VS Code, `SUFST-FirmwareManager --program` does the same (see below).
+- **Programming** happens in the confirm dialog: the safety box turns into progress and a log in
+  place. A failed run can be tried again right there; the laptop is kept awake meanwhile.
+- **Programming history.** Every attempt is recorded (version, file SHA-256, who, which PC, how,
+  result). Right-click an entry to program that version again (roll back after a test). A version
+  someone programmed with an ST-Link can be recorded from what the board reports.
+- **Firmware packages.** A named state of the whole car: an exact build for every board, planned by
+  hand (e.g. *Launch control*, *Driverless*). Loading one programs only the boards that differ, and
+  offers to try again for boards that were off. Each package keeps its exact files, so it still loads
+  after GitHub has deleted old CI builds (90 days). Download gives a zip with a manifest.
+- **Works offline at the track.** The versions lists and every file the packages need are kept on
+  the PC, and programming records upload when you're back online.
 - **Shared between everyone.** Boards, packages and history sync through a private GitHub repo, so
   every copy of the app shows the same state (see below).
-- **Add and edit boards in the app**, with a picture, GitHub repo and CAN-S slot. The picture works
-  best as a transparent PNG render of the board (e.g. exported from the PCB tool's 3D view): it is
-  drawn borderless on the card.
+- **Add and edit boards in the app**, with a picture, GitHub repo and bootloader CAN IDs. The
+  picture works best as a transparent PNG render of the board (e.g. exported from the PCB tool's 3D
+  view): it is drawn borderless on the card.
 
 ![Firmware manager](docs/board.png)
 
@@ -72,31 +82,55 @@ Each board also lists the links it can be programmed over, and the app stops you
 If the board's application doesn't jump to the bootloader on request, the app keeps retrying the
 connect for 30 s so you can power-cycle the board.
 
-## Firmware releases
+## Builds and releases
 
-The app reads GitHub releases from each board's repo and programs the asset matching the board's
-pattern (default `*.srec`; a `.zip` with a `.srec` inside also works). Releases without a programmable
-file are shown greyed out. Each firmware repo needs a CI job that publishes `.srec` (and `.elf`,
-`.bin`, `.zip`) on every version tag.
+Each firmware repo's CI (`.github/workflows/firmware.yml`) builds every commit and uploads the
+image as an artifact named `<file>--<image hash>`. The app lists one build per commit, named by its
+short hash; tagging a build (*Tag as release…* on the board page, only for builds that passed every
+check) turns it into a GitHub release named e.g. `v2.1`, with notes generated by GitHub.
+
+A local build (a file you built yourself) is recorded with the commit it was built on and its
+uncommitted changes, and its exact file is kept in the shared repo, so it can be programmed again
+or put in a package.
+
+## Working from VS Code
+
+Add a task to the board's workspace (`.vscode/tasks.json`, keep it out of git if you like):
+
+```json
+{
+  "label": "Program board",
+  "type": "process",
+  "command": "C:/Program Files/SUFST-FirmwareManager/SUFST-FirmwareManager.exe",
+  "args": ["--program", "${workspaceFolder}"]
+}
+```
+
+The app works out the board from the repo's GitHub remote, finds the newest build in the build
+folder and opens the program dialog (nothing is programmed without a click). `--file <path>`
+programs a specific file. Only one copy of the app runs: a second launch hands over to the first.
 
 ## Shared state
 
-Settings → GitHub → **Shared state repo**, e.g. `Agwld/sufst-car-state` (keep it private). Each user
-needs a GitHub token (fine-grained, *Contents: read and write* on that repo, plus read access to the
-firmware repos) in Settings.
+The shared state repo is `Agwld/sufst-car-state` (private; changeable only in the hidden developer
+settings). Each person signs in with **Sign in to GitHub** in Settings; their account needs write
+access to that repo and read access to the firmware repos.
 
 ```
 boards.yaml                          board list
-suites.json                          firmware packages and the active one
+suites.json                          firmware packages and the one last loaded
+libraries.json                       tools and libraries shown on their own screen
 flashes/2026/12/<id>__vcu.json        one file per programming attempt, never edited
+binaries/<image hash>.srec           exact files of local builds and of package builds
 ```
 
-- The app pulls on start, every 5 minutes, and after every programming run. "Sync now" is in the toolbar.
+- The app pulls on start, every 5 minutes, and after every programming run. Click the sync status
+  in the footer (or press F5) to sync now.
 - Each programming record is a new file and its own commit ("VCU → v2.1.0 by adam via CAN"), so two people
   programming at once never conflict and the repo history doubles as an audit log.
 - Offline (at the track), records queue locally and upload when you're back online.
-- If two people edit the board list at the same time, the second save is refused, the other
-  version is loaded, and the app asks you to redo the edit.
+- If two people edit the board list or the packages at the same time, the second save is refused,
+  the other version is loaded, and a pop-up asks you to make your change again.
 - The first PC to use an empty state repo seeds it with its board list.
 
 Without a state repo the app works the same, but only for that PC.
@@ -142,7 +176,9 @@ src/firmware_manager/
   history.py       program history (SQLite)
   sharedstate.py   sync through the GitHub state repo
   suites.py        firmware packages (called suites in code)
-  status.py        up to date / update available logic
+  status.py        what a board's tile says
+  localbuild.py    where a local build came from (commit, changes, CI match)
+  handoff.py       --program from the IDE, single instance
   flasher/         libopenblt.py, simulated.py
   ui/              Qt windows and dialogs
 tools/             fetch_openblt.py, PyInstaller launcher
