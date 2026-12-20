@@ -22,7 +22,7 @@ from ..config import (
     CAN_ID_LAST, TRANSPORTS, CAN_NODE_COUNT, KNOWN_CAN_DEVICES, Board, CanIds, Settings, can_pair_for_node, images_dir,
     node_of, user_data_dir, validate_boards,
 )
-from ..suites import IGNORE, Suite
+from ..suites import IGNORE, IMAGE, Suite
 from . import terms, theme
 from .home import when
 from .sheet import Section, Segmented, Sheet, ask, notify
@@ -181,12 +181,6 @@ class SettingsDialog(Sheet):
         team.full(self.account)
         self.add(team)
 
-        rel = Section()
-        self.prerelease = QCheckBox("Show untagged builds and pre-releases")
-        self.prerelease.setChecked(settings.include_prereleases)
-        rel.full(self.prerelease)
-        self.add(rel)
-
         # developer (hidden; click the version 20 times) ---------------------
         dev = self.dev = Section("Developer")
         self.state_repo = QLineEdit(settings.state_repo)
@@ -331,7 +325,6 @@ class SettingsDialog(Sheet):
         s.net_address = self.net_address.text().strip()
         s.net_port = self.net_port.value()
         s.ota_kind = self.ota_kind.value
-        s.include_prereleases = self.prerelease.isChecked()
         s.developer = self.dev.isVisible()
         s.state_repo = _repo_from_text(self.state_repo.text()) if self.state_repo.text().strip() else ""
         s.save()
@@ -639,25 +632,27 @@ class BoardDialog(Sheet):
 
 
 class SuiteEditor(Sheet):
-    """Pick a version per board for one firmware package."""
+    """Plan a package (or change one): an exact build per board, or "Leave as is"."""
 
     def __init__(self, suite: Suite, boards: list[Board], releases: dict, parent=None):
-        super().__init__(f"Edit {terms.set_}" if suite.id else f"New {terms.set_}", parent=parent, width=520)
+        super().__init__(f"Edit {suite.name}" if suite.id else f"Plan a {terms.set_}", parent=parent, width=560)
         self.suite = suite
         top = Section()
         self.name = top.row("name", "Name", QLineEdit(suite.name))
-        self.name.setPlaceholderText("e.g. FSG Endurance")
+        self.name.setPlaceholderText("e.g. Launch control")
         self.add(top)
-        vers = Section("Versions")
+        vers = Section("Builds")
         self.combos: dict[str, QComboBox] = {}
         for b in boards:
             c = QComboBox()
-            c.addItem("Not included", IGNORE)
-            for r in releases.get(b.id) or []:
-                c.addItem(r.tag, r.tag)
+            c.addItem("Leave as is", IGNORE)
             want = suite.versions.get(b.id, IGNORE)
+            if want.startswith(IMAGE):   # a local build saved from the car
+                c.addItem(suite.label(b.id), want)
+            for r in releases.get(b.id) or []:
+                c.addItem(f"{r.tag}  ·  {_first_line_of(r)}" if r.kind == "build" else r.tag, r.tag)
             if c.findData(want) < 0:
-                c.addItem(want, want)   # a tag we haven't loaded (offline) stays selectable
+                c.addItem(want, want)   # a build we haven't loaded (offline) stays selectable
             c.setCurrentIndex(c.findData(want))
             vers.row(b.id, b.name, c)
             self.combos[b.id] = c
@@ -667,22 +662,51 @@ class SuiteEditor(Sheet):
 
     def _save(self) -> None:
         if not self.name.text().strip():
-            notify(self, "Name needed", f"Give the {terms.set_} a name, e.g. FSG Endurance.")
+            notify(self, "Name needed", f"Give the {terms.set_} a name, e.g. Launch control.")
             return
         self.suite.name = self.name.text().strip()
         self.suite.versions = {bid: c.currentData() or IGNORE for bid, c in self.combos.items()}
+        self.suite.labels = {bid: lbl for bid, lbl in self.suite.labels.items()
+                             if self.suite.versions.get(bid, "").startswith(IMAGE)}
         self.accept()
 
 
+def _first_line_of(r) -> str:
+    msg = (getattr(r, "message", "") or getattr(r, "body", "") or "").strip().splitlines()
+    text = msg[0] if msg else ""
+    return text if len(text) <= 48 else text[:47] + "…"
+
+
+def save_car_as_package(state, parent) -> bool:
+    """Name it, then save exactly what's on the car as a package."""
+    sheet = Sheet(f"Save the car as a {terms.set_}", parent=parent, width=480)
+    box = Section()
+    name = box.row("name", "Name", QLineEdit())
+    name.setPlaceholderText("e.g. Testing 14 Dec, all good")
+    sheet.add(box)
+    sheet.button("Cancel", sheet.reject)
+    sheet.button("Save", sheet.accept, primary=True)
+    if sheet.exec() != Sheet.Accepted or not name.text().strip():
+        return False
+    suite = state.snapshot(name.text().strip())
+    state.suites.upsert(suite)
+    state.suites.active_id = suite.id
+    state.suites_edited(f"Save the car as {terms.set_} {suite.name}")
+    return True
+
+
 class SuitesDialog(Sheet):
+    """Every package: load one, plan one, or save the car as one."""
+
     def __init__(self, state, parent=None):
         super().__init__(f"Firmware {terms.sets_}", parent=parent, width=600)
         self.state = state
+        self.loaded = ""   # id of a package the person chose to load
         self.list = Section()
         self.add(self.list)
-        self.button(f"New from the car", self._snapshot, left=True)
+        self.button("Save the car…", self._snapshot, left=True)
         self.button("Done", self.accept)
-        self.button(f"New {terms.set_}", self._new, primary=True)
+        self.button(f"Plan a {terms.set_}", self._new, primary=True)
         self._fill()
 
     def _fill(self) -> None:
@@ -695,35 +719,36 @@ class SuitesDialog(Sheet):
                 w.deleteLater()
         suites = self.state.suites.suites
         if not suites:
-            empty = QLabel(f"No {terms.sets_} yet. Make one by hand, or from what is on the car now.")
+            empty = QLabel(f"No {terms.sets_} yet. Plan one from CI builds, or save the car once it works.")
             empty.setObjectName("muted")
             empty.setWordWrap(True)
             lay.addWidget(empty, 0, 0, 1, 2)
         for i, s in enumerate(suites):
-            active = s.id == self.state.suites.active_id
-            part = [b for b in self.state.boards if s.wanted(b.id)]
-            ok = [b for b in part if self.state.runs(b.id, s.wanted(b.id))]
+            changes = self.state.differs(s)
             info = QWidget()
             v = QVBoxLayout(info)
             v.setContentsMargins(0, 8 if i else 0, 0, 0)
             v.setSpacing(2)
             chip = (f"&nbsp;&nbsp;<span style='background:{P.chip_ok_bg}; color:{P.chip_ok_fg}; "
-                    f"font-size:8.5pt; font-weight:600'>&nbsp;Active&nbsp;</span>") if active else ""
+                    f"font-size:8.5pt; font-weight:600'>&nbsp;On the car&nbsp;</span>") if not changes else ""
             name = QLabel(f"<span style='font-weight:600; font-size:11pt'>{s.name}</span>{chip}")
             v.addWidget(name)
-            meta = QLabel(f"{len(ok)} of {len(part)} boards match  ·  made {_made(s.created)}")
+            n = len(s.boards())
+            meta = QLabel(f"{n} board{'s' if n != 1 else ''}  ·  made {_made(s.created)}")
             meta.setObjectName("muted")
+            meta.setToolTip("\n".join(f"{self.state.board(b).name}: {s.label(b)}" for b in s.boards()
+                                      if self.state.board(b)))
             v.addWidget(meta)
             acts = QWidget()
             h = QHBoxLayout(acts)
             h.setContentsMargins(0, 8 if i else 0, 0, 0)
             h.addStretch()
-            make = _link_button("Make active", lambda _c=False, sid=s.id: self._activate(sid))
-            sp = make.sizePolicy()
-            sp.setRetainSizeWhenHidden(True)   # Edit and Delete stay put when a package becomes active
-            make.setSizePolicy(sp)
-            h.addWidget(make)
-            make.setVisible(not active)   # after it's in the row: shown on its own it'd be a window
+            load = _link_button("Load", lambda _c=False, sid=s.id: self._load(sid))
+            sp = load.sizePolicy()
+            sp.setRetainSizeWhenHidden(True)   # Edit and Delete stay put
+            load.setSizePolicy(sp)
+            h.addWidget(load)
+            load.setVisible(bool(changes))   # after it's in the row: shown on its own it'd be a window
             h.addWidget(_link_button("Edit", lambda _c=False, sid=s.id: self._edit(sid)))
             h.addWidget(_link_button("Delete", lambda _c=False, sid=s.id: self._delete(sid)))
             lay.addWidget(info, i, 0)
@@ -742,34 +767,28 @@ class SuitesDialog(Sheet):
             self._fill()
 
     def _new(self) -> None:
-        self._open_editor(Suite(id="", name=""))
+        self._open_editor(Suite(id="", name="", versions={b.id: IGNORE for b in self.state.boards}))
 
     def _edit(self, sid: str) -> None:
         s = self.state.suites.get(sid)
         if s:
-            self._open_editor(Suite(**{**s.__dict__, "versions": dict(s.versions)}))
+            self._open_editor(Suite(**{**s.__dict__, "versions": dict(s.versions), "labels": dict(s.labels)}))
 
-    def _activate(self, sid: str) -> None:
-        s = self.state.suites.get(sid)
-        if s:
-            self.state.suites.set_active(s.id)
-            self.state.suites_edited(f"Activate {terms.set_} {s.name}")
-            self._fill()
+    def _load(self, sid: str) -> None:
+        self.loaded = sid
+        self.accept()
 
     def _delete(self, sid: str) -> None:
         s = self.state.suites.get(sid)
-        if s and ask(self, f"Delete {s.name}?", f"It is removed for everyone. Boards aren't changed.",
+        if s and ask(self, f"Delete {s.name}?", "It is removed for everyone. Boards aren't changed.",
                      "Delete", danger=True):
             self.state.suites.delete(s.id)
             self.state.suites_edited(f"Delete {terms.set_} {s.name}")
             self._fill()
 
     def _snapshot(self) -> None:
-        versions = {}
-        for b in self.state.boards:
-            cur = self.state.current(b.id)   # resolved name (tag or commit), not a stale one
-            versions[b.id] = cur.tag if cur and not cur.tag.startswith("local:") else IGNORE
-        self._open_editor(Suite(id="", name="", versions=versions))
+        if save_car_as_package(self.state, self):
+            self._fill()
 
 
 # --------------------------------------------------------------------------- history

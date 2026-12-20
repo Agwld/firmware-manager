@@ -17,8 +17,8 @@ from ..github import GitHubClient, Release, version_key
 from ..image import ImageError
 from ..localbuild import LocalBuild, inspect
 from ..status import latest_release
-from . import terms, theme
-from .home import ago, day, paint_board_art, when
+from . import theme
+from .home import ago, board_chip, day, paint_board_art, when
 from .state import AppState
 from .program_sheet import ProgramSheet
 from .sheet import Section, Sheet, notify
@@ -121,10 +121,6 @@ class BoardPage(QWidget):
         meta.addWidget(self.current_lbl)
         meta.addStretch()
         info.addLayout(meta)
-        self.target_lbl = QLabel(" ")   # the active package's version, when the board differs
-        self.target_lbl.setObjectName("muted")
-        self.target_lbl.setTextFormat(Qt.RichText)
-        info.addWidget(self.target_lbl)
         self.subtitle = QLabel()
         self.subtitle.setObjectName("soft")
         self.subtitle.setTextFormat(Qt.RichText)
@@ -279,13 +275,11 @@ class BoardPage(QWidget):
         if not b:
             return
         s = self.state.settings
-        st = self.state.status(b.id)
         cur = self.state.current(b.id)   # resolved: a tagged build reads as its tag
         P = theme.P
-        bg, fg = theme.chip_colors(st.state.value)
-        from ..localbuild import LABELS
-        self.pill.setText(LABELS.get(self.state.local_state(b.id), "Local build") if st.state.value == "local"
-                          else st.label)
+        text, key = board_chip(self.state, b.id)   # same words as the board's tile
+        bg, fg = theme.chip_colors(key)
+        self.pill.setText(text)
         self.pill.setStyleSheet(f"QLabel {{ background:{bg}; color:{fg}; border:1px solid transparent; "
                                 "border-radius:3px; padding:0 11px; font-size:9pt; font-weight:600; }")
         self.pill.setFixedHeight(24)
@@ -318,12 +312,6 @@ class BoardPage(QWidget):
             text, tip = f"<span style='color:{P.muted}'>Nothing programmed yet</span>", ""
         self.current_lbl.setText(text)
         self.current_lbl.setToolTip(tip)
-        wanted, ok = self.state.suite_match(b.id)
-        if wanted and not ok:
-            self.target_lbl.setText(f"{self.state.suites.active.name} {terms.set_}: "
-                                    f"<span style='{bold}'>{wanted}</span>")
-        else:
-            self.target_lbl.setText(" ")   # keeps its line, so nothing below moves
 
         if s.transport == "can":
             slot = f" · 0x{b.can.tx_id:X} / 0x{b.can.rx_id:X}"
@@ -347,7 +335,12 @@ class BoardPage(QWidget):
         b = self.board
         releases = self.state.visible_releases(b.id)
         cur = self.state.current(b.id)
-        wanted, _ = self.state.suite_match(b.id)
+        in_pkgs = {}   # commit or tag -> names of the packages that use it
+        for suite in self.state.suites.suites:
+            want = suite.wanted(b.id)
+            rel = self.state.find_release(b.id, want) if want else None
+            if rel is not None:
+                in_pkgs.setdefault(rel.commit or rel.tag, []).append(suite.name)
         latest = latest_release(releases)
         sel = self._selected_release()
         selected_tag = sel.tag if sel else None
@@ -364,8 +357,9 @@ class BoardPage(QWidget):
                 tags.append("Latest")
             if r.prerelease:
                 tags.append("Pre-release")
-            if wanted == r.tag:
-                tags.append(f"In {terms.set_}")
+            pk = in_pkgs.get(r.commit or r.tag)
+            if pk:
+                tags.append(f"In {pk[0]}" + (f" +{len(pk) - 1}" if len(pk) > 1 else ""))
             if not asset:
                 tags.append("No file")
             title = r.tag if r.name in ("", r.tag) else f"{r.tag}   {r.name}"
@@ -377,7 +371,7 @@ class BoardPage(QWidget):
             ]
             items[0].setData(Qt.UserRole, r.tag)
             f = items[0].font()
-            f.setBold(True)
+            f.setBold(r.kind == "release")   # tags stand out from plain commit builds
             items[0].setFont(f)
             for it in items[1:]:
                 it.setForeground(QColor(theme.P.muted))
@@ -385,7 +379,7 @@ class BoardPage(QWidget):
             if r.kind == "build":
                 tip = r.tooltip
             else:
-                tip = ((r.tooltip + "\n" if r.commit else "") + (f"CI build {r.date_name}\n" if r.date_name else "")
+                tip = ((r.tooltip + "\n" if r.commit else "") 
                        + "\n" + (r.body or "No release notes.") + "\n\nFiles: "
                        + (", ".join(a.name for a in r.assets) or "none"))
             for it in items:
@@ -547,7 +541,7 @@ class BoardPage(QWidget):
 
         def make(note: str):
             build.note = note
-            if build.source == "unknown":   # keep the exact file, since nobody knows its source
+            if build.source != "ci":   # keep the exact file, so a package saved later can restore it
                 self.state.save_binary(build.image, Path(path))
             return FlashRun(b, self.state.settings, self.state.history, local_file=Path(path), build=build,
                             tag=rel.tag if rel else None)

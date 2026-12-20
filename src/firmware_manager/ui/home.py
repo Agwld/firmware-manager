@@ -56,6 +56,28 @@ def when(dt: datetime) -> str:
     return f"{day(dt)} {dt.astimezone():%H:%M}"
 
 
+def board_chip(state, board_id: str) -> tuple[str, str]:
+    """(text, chip colour key) saying what's on a board: the same on its tile and its page."""
+    from ..status import State
+
+    if board_id in state.loading and board_id not in state.releases:
+        return "Checking…", "na"
+    if state.off_tool(board_id):
+        return "Unrecorded version", "failed"
+    st = state.status(board_id)
+    if st.state is State.UP_TO_DATE:   # just what's on it; newer builds are a hint, not a verdict
+        n = state.newer_builds(board_id)
+        return (f"{n} newer build{'s' if n != 1 else ''}", "na") if n else ("Latest", "ok")
+    if st.state is State.LAST_FLASH_FAILED:
+        return "Last programming failed", "failed"
+    if st.state is State.LOCAL_BUILD:
+        from ..localbuild import LABELS
+        return LABELS.get(state.local_state(board_id), "Local build"), "local"
+    if st.state is State.NEVER_FLASHED:
+        return "No record", "na"
+    return "Offline", "na"
+
+
 # ------------------------------------------------------------------ board art
 def placeholder_svg(variant: int) -> str:
     """Stand-in for a board render: an isometric PCB on a transparent background."""
@@ -273,18 +295,16 @@ class BoardCard(Card):
 
     def refresh(self) -> None:
         b = self.board
-        st = self.state.status(b.id)
         cur = self.state.history.current(b.id)
         presence = self.state.presence(b.id)
         rep = self.state.reported.get(b.id)
         lines = [f"{b.name}: {b.description}" if b.description else b.name,
                  {"online": f"On the bus, running {rep.version if rep else '?'}",
                   "offline": "Not answering on the bus", "unknown": ""}[presence],
-                 f"On the car: {cur.tag} ({ago(cur.finished_at)})" if cur else "On the car: no record",
-                 f"Latest release: {st.latest_tag or 'unknown'}"]
-        wanted, ok = self.state.suite_match(b.id)
-        if wanted:
-            lines.append(f"{self.state.suites.active.name} {terms.set_}: {wanted}" + ("" if ok else " (doesn't match)"))
+                 f"Programmed {cur.tag} {ago(cur.finished_at)}" if cur else "Nothing programmed yet"]
+        newer = self.state.newer_builds(b.id)
+        if newer:
+            lines.append(f"{newer} newer build{'s' if newer != 1 else ''} on GitHub")
         self.setToolTip("\n".join(x for x in lines if x))
         # worked out here, not in paintEvent: each needs database lookups, and hover repaints often
         self._version = self.state.version_on_car(b.id) or "—"
@@ -293,25 +313,7 @@ class BoardCard(Card):
 
     def chip(self) -> tuple[str, str]:
         """(text, state key) for the status chip."""
-        from ..status import State
-
-        if self.board.id in self.state.loading and self.board.id not in self.state.releases:
-            return "Checking…", "na"
-        if self.state.off_tool(self.board.id):
-            return "Unrecorded version", "failed"
-        st = self.state.status(self.board.id)
-        if st.state is State.UPDATE_AVAILABLE:
-            return f"Update to {st.latest_tag}", "update"
-        if st.state is State.UP_TO_DATE:
-            return "Current", "ok"
-        if st.state is State.LAST_FLASH_FAILED:
-            return "Last programming failed", "failed"
-        if st.state is State.LOCAL_BUILD:
-            from ..localbuild import LABELS
-            return LABELS.get(self.state.local_state(self.board.id), "Local build"), "local"
-        if st.state is State.NEVER_FLASHED:
-            return "No record", "na"
-        return "Offline", "na"
+        return board_chip(self.state, self.board.id)
 
     def paintEvent(self, _e):
         P = theme.P
@@ -689,11 +691,12 @@ class RecentPanel(QFrame):
 
 
 class TargetPanel(QFrame):
-    """The active baseline: which boards don't match, and a button to flash them."""
+    """Car state: which package the car matches, or what changed since the last one saved or
+    loaded. Packages are save points, so nothing here says the car is wrong."""
 
-    change = Signal()
-    compare = Signal()
-    flash = Signal(list)   # board ids to bring in line
+    change = Signal()          # open the packages list
+    save = Signal()            # save the car as a package
+    load = Signal(str)         # load a package by id
 
     def __init__(self, state: AppState):
         super().__init__()
@@ -702,7 +705,7 @@ class TargetPanel(QFrame):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(22, 16, 22, 16)
         lay.setSpacing(0)
-        head, self.change_btn = panel_head(f"Active {terms.set_}", "Change", self.change.emit)
+        head, self.change_btn = panel_head("Car state", terms.SETS, self.change.emit)
         lay.addLayout(head)
         lay.addSpacing(8)
         self.name = QLabel()
@@ -719,61 +722,71 @@ class TargetPanel(QFrame):
         lay.addSpacing(12)
         btns = QHBoxLayout()
         btns.setSpacing(10)
-        self.compare_btn = QPushButton("Compare")
-        self.compare_btn.setCursor(Qt.PointingHandCursor)
-        self.compare_btn.clicked.connect(self.compare.emit)
-        self.flash_btn = QPushButton()
-        self.flash_btn.setObjectName("primary")
-        self.flash_btn.setCursor(Qt.PointingHandCursor)
-        self.flash_btn.clicked.connect(lambda: self.flash.emit(self._todo))
-        btns.addWidget(self.compare_btn, 1)
-        btns.addWidget(self.flash_btn, 1)
+        self.save_btn = QPushButton("Save the car…")
+        self.save_btn.setCursor(Qt.PointingHandCursor)
+        self.save_btn.clicked.connect(self.save.emit)
+        self.load_btn = QPushButton()
+        self.load_btn.setObjectName("primary")
+        self.load_btn.setCursor(Qt.PointingHandCursor)
+        self.load_btn.clicked.connect(lambda: self.load.emit(self._back) if self._back else self.change.emit())
+        sp = self.load_btn.sizePolicy()
+        sp.setRetainSizeWhenHidden(True)
+        self.load_btn.setSizePolicy(sp)
+        btns.addWidget(self.save_btn, 1)
+        btns.addWidget(self.load_btn, 1)
         lay.addLayout(btns)
-        self._todo: list[str] = []
+        self._back = ""
         self.refresh()
 
     def refresh(self) -> None:
         while self.rows.count():
             w = self.rows.takeAt(0).widget()
             if w:
+                w.setParent(None)
                 w.deleteLater()
         P = theme.P
-        suite = self.state.suites.active
-        if not suite:
-            self.name.setText(f"No {terms.set_} picked")
-            self.sub.setText(f"A {terms.set_} is the set of versions the car should run.")
-            self.sub.setWordWrap(True)
-            self.change_btn.setText("Pick")
-            self.flash_btn.hide()
-            self.compare_btn.setText(f"Manage {terms.sets_}")
-            self._todo = []
+        cs = self.state.car_state()
+        self._back = ""
+        if cs is None:
+            self.name.setText(f"No {terms.sets_} yet")
+            self.sub.setText("Save the car once it works, or plan one ahead.")
+            self.load_btn.setText(f"Plan a {terms.set_}")
             return
-        self.change_btn.setText("Change")
-        self.compare_btn.setText("Compare")
-        self.name.setText(suite.name)
-        part = [b for b in self.state.boards if suite.wanted(b.id)]
-        off = [b for b in part if not self.state.suite_match(b.id)[1]]
-        self.sub.setText(f"{len(part) - len(off)} of {len(part)} boards match")
-        for b in off[:3]:
-            row = QLabel(f"<span style='color:{P.fg}; font-weight:500'>{b.name}</span>")
-            have = self.state.version_on_car(b.id) or "No record"
-            right = QLabel(f"{have} → {self.state.wanted_name(b.id, suite.wanted(b.id))}")
+        kind, suite, changed = cs
+        if kind == "other":
+            self.name.setText(f"Not a saved {terms.set_}")
+            self.sub.setText(f"Save the car, or load a {terms.set_}.")
+            self.load_btn.setText(f"Load a {terms.set_}…")
+            return
+        if kind == "matches":
+            self.name.setText(suite.name)
+            self.sub.setText(f"The car matches this {terms.set_}")
+            self.load_btn.setText(f"Load a {terms.set_}…")
+            return
+        self.name.setText(f"Changed since {suite.name}")
+        self.sub.setText(f"{len(changed)} board{'s' if len(changed) != 1 else ''} differ")
+        for bid in changed[:3]:
+            b = self.state.board(bid)
+            row = QLabel(f"<span style='color:{P.fg}; font-weight:500'>{b.name if b else bid}</span>")
+            have = self.state.version_on_car(bid) or "No record"
+            if have.startswith("local:"):
+                have = "Local build"
+            right = QLabel(f"{suite.label(bid)} → {have}")
             right.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
             w = QWidget()
-            h = QHBoxLayout(w)
-            h.setContentsMargins(0, 7, 0, 7)
-            h.addWidget(row)
-            h.addStretch()
-            h.addWidget(right)
+            hl = QHBoxLayout(w)
+            hl.setContentsMargins(0, 7, 0, 7)
+            hl.addWidget(row)
+            hl.addStretch()
+            hl.addWidget(right)
             w.setStyleSheet(f"QWidget{{border-top:1px solid {P.line};}} QLabel{{border:none; color:{P.muted};}}")
             self.rows.addWidget(w)
-        if len(off) > 3:
-            more = QLabel(f"and {len(off) - 3} more")
+        if len(changed) > 3:
+            more = QLabel(f"and {len(changed) - 3} more")
             more.setObjectName("muted")
             self.rows.addWidget(more)
-        self._todo = [b.id for b in off]
-        self.flash_btn.setVisible(bool(off))
-        self.flash_btn.setText(f"Program {len(off)} board{'s' if len(off) != 1 else ''}")
+        self._back = suite.id
+        self.load_btn.setText(f"Back to {suite.name}" if len(suite.name) < 16 else "Load it again")
 
 
 # ------------------------------------------------------------------ page
@@ -782,8 +795,9 @@ class HomePage(QWidget):
     add_board = Signal()
     edit_board = Signal(str)
     manage_suites = Signal()
+    save_car = Signal()
+    load_suite = Signal(str)
     open_history = Signal()
-    flash_boards = Signal(list)
 
     def __init__(self, state: AppState):
         super().__init__()
@@ -836,8 +850,8 @@ class HomePage(QWidget):
         self.recent.open_history.connect(self.open_history)
         self.recent.open_board.connect(self.open_board)
         self.target.change.connect(self.manage_suites)
-        self.target.compare.connect(self.manage_suites)
-        self.target.flash.connect(self.flash_boards)
+        self.target.save.connect(self.save_car)
+        self.target.load.connect(self.load_suite)
 
         state.boards_changed.connect(self.rebuild)
         state.releases_changed.connect(self._refresh_one)
@@ -896,6 +910,7 @@ class HomePage(QWidget):
     def _history_changed(self, board_id: str) -> None:
         self._refresh_one(board_id)
         self.recent.refresh()
+        self.target.refresh()
 
     def refresh_all(self) -> None:
         for t in self.tiles.values():

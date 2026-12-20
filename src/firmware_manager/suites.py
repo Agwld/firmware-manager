@@ -1,7 +1,12 @@
-"""Firmware suites: a named set of firmware versions the whole car should run.
+"""Firmware packages (called suites in code and in the shared repo): a named state of the car.
 
-For example "Silverstone 2027" = VCU v2.1.0, Dash v1.4.2. The home page shows every
-board against the active suite, so you can see at a glance whether the car matches.
+A package is an exact build per board, e.g. "Launch control" = VCU 8b36257, Dash v1.5. It's
+made either by planning it from CI builds before testing, or by saving whatever is on the car
+after testing. Loading it puts the car back in that state. Nothing is ever judged against a
+package: it's a save point, not a target. A board set to IGNORE ("Leave as is") isn't touched.
+
+Entries are a release tag or commit hash for CI builds, or "image:<hash>" for a local build
+whose exact file is kept in the shared repo under binaries/.
 """
 
 from __future__ import annotations
@@ -15,6 +20,7 @@ from pathlib import Path
 from .config import user_data_dir
 
 IGNORE = "ignore"
+IMAGE = "image:"
 
 
 @dataclass
@@ -22,18 +28,26 @@ class Suite:
     id: str
     name: str
     created: str = field(default_factory=lambda: date.today().isoformat())
-    versions: dict[str, str] = field(default_factory=dict)  # board_id -> tag or IGNORE
+    versions: dict[str, str] = field(default_factory=dict)  # board_id -> tag, hash, image:<hash> or IGNORE
+    labels: dict[str, str] = field(default_factory=dict)    # board_id -> display name for image: entries
 
     def wanted(self, board_id: str) -> str | None:
         v = self.versions.get(board_id)
         return None if v in (None, "", IGNORE) else v
+
+    def label(self, board_id: str) -> str:
+        v = self.wanted(board_id) or ""
+        return self.labels.get(board_id) or ("Local build" if v.startswith(IMAGE) else v)
+
+    def boards(self) -> list[str]:
+        return [b for b in self.versions if self.wanted(b)]
 
 
 class SuiteStore:
     def __init__(self, path: Path | None = None):
         self.path = Path(path) if path else user_data_dir() / "suites.json"
         self.suites: list[Suite] = []
-        self.active_id: str = ""
+        self.active_id: str = ""   # the package last saved or loaded: "changed since" compares to it
         self.load()
 
     def load(self) -> None:
@@ -46,7 +60,8 @@ class SuiteStore:
 
     def loads(self, text: str) -> None:
         raw = json.loads(text)
-        self.suites = [Suite(**s) for s in raw.get("suites", [])]
+        self.suites = [Suite(**{k: v for k, v in s.items() if k in Suite.__dataclass_fields__})
+                       for s in raw.get("suites", [])]
         self.active_id = raw.get("active_id", "")
 
     def dumps(self) -> str:
@@ -71,8 +86,6 @@ class SuiteStore:
             self.suites[self.suites.index(existing)] = suite
         else:
             self.suites.insert(0, suite)
-            if not self.active_id:
-                self.active_id = suite.id
         self.save()
         return suite
 

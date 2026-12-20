@@ -10,7 +10,7 @@ from . import terms, theme
 from .batch import BatchFlashDialog
 from .board_page import BoardPage
 from .chrome import Background, Footer, Header, ResizeGrips, ThemeFade, WindowEdge
-from .dialogs import BoardDialog, HistoryDialog, SettingsDialog, SuitesDialog
+from .dialogs import BoardDialog, HistoryDialog, SettingsDialog, SuitesDialog, save_car_as_package
 from .home import HomePage
 from .libraries import LibrariesPage
 from .sheet import notify
@@ -61,13 +61,15 @@ class MainWindow(QMainWindow):
         self.home.edit_board.connect(self.edit_board)
         self.home.manage_suites.connect(self.open_packages)
         self.home.open_history.connect(self.open_history)
-        self.home.flash_boards.connect(self.flash_boards)
+        self.home.save_car.connect(self.save_car)
+        self.home.load_suite.connect(self.load_package)
         self.page.back.connect(self.go_home)
         self.page.edit_board.connect(self.edit_board)
         self.page.open_settings.connect(self.open_settings)
         state.sync_status.connect(self.footer.sync.setText)
         state.message.connect(self._toast)
         state.suites_changed.connect(self._update_footer)
+        state.history_changed.connect(lambda _b: self._update_footer())
 
         self._batch_running = False
         state.busy = lambda: self.page.busy() or self._batch_running
@@ -125,8 +127,7 @@ class MainWindow(QMainWindow):
             self.footer.bus.setText(f"{s.serial_port} · {s.serial_baud} baud")
         else:
             self.footer.bus.setText("USB")
-        active = self.state.suites.active
-        self.footer.target.setText(f"{terms.SET}: {active.name}" if active else f"No {terms.set_} picked")
+        self.footer.target.setText(self.state.car_state_text())
 
     def set_mode(self, mode: str) -> None:
         self.state.settings.theme = mode
@@ -167,20 +168,29 @@ class MainWindow(QMainWindow):
         self.stack.setCurrentWidget(self.libraries)
 
     def open_packages(self) -> None:
-        SuitesDialog(self.state, self).exec()
+        dlg = SuitesDialog(self.state, self)
+        dlg.exec()
+        if dlg.loaded:
+            self.load_package(dlg.loaded)
 
     def open_history(self) -> None:
         HistoryDialog(self.state, self).exec()
 
-    def flash_boards(self, board_ids: list) -> None:
+    def load_package(self, suite_id: str) -> None:
+        suite = self.state.suites.get(suite_id)
+        if suite is None:
+            return
         if self.page.busy():
             notify(self, "Busy", "A board is being programmed already.")
             return
         self._batch_running = True
         try:
-            BatchFlashDialog(self.state, board_ids, self).exec()
+            BatchFlashDialog(self.state, suite, self).exec()
         finally:
             self._batch_running = False
+
+    def save_car(self) -> None:
+        save_car_as_package(self.state, self)
 
     def open_settings(self) -> None:
         if self.page.busy():

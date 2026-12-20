@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+from pathlib import Path
 
 from PySide6.QtCore import QObject, QThreadPool, QTimer, Signal
 
@@ -15,6 +16,7 @@ from ..libraries import LibraryStore
 from ..sharedstate import BOARDS_PATH, LIBRARIES_PATH, SUITES_PATH, ConflictError, StateRepo, SyncResult
 from ..status import BoardStatus, compute_status
 from ..suites import SuiteStore
+from . import terms
 from .workers import CallJob, ReleasesJob
 
 SYNC_INTERVAL_MS = 5 * 60 * 1000
@@ -220,7 +222,19 @@ class AppState(QObject):
                   lambda _r: self.message.emit(f"Shared {path} updated"), failed)
 
     def save_binary(self, image_hash: str, path) -> None:
-        """Keep a file of unknown source in the shared repo, so the exact image is never lost."""
+        """Keep a local build's exact file: a copy on this PC (works offline at the track) and one
+        in the shared repo, so a package that includes it can always be loaded again."""
+        import shutil
+
+        from ..github import cache_dir
+
+        kept = cache_dir() / "kept" / f"{image_hash}{Path(path).suffix.lower()}"
+        if not kept.exists():
+            try:
+                kept.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(path, kept)
+            except OSError:
+                pass
         if not self.shared:
             return
         repo = self._repo()
@@ -395,12 +409,8 @@ class AppState(QObject):
         )
 
     def visible_releases(self, board_id: str) -> list:
-        """What the versions list shows: everything, or only full releases if Settings says so.
-        (Matching and naming always use the full list.)"""
-        rels = self.releases.get(board_id) or []
-        if self.settings.include_prereleases:
-            return rels
-        return [r for r in rels if r.kind == "release" and not r.prerelease]
+        """What the versions list shows: every release and CI build, newest first."""
+        return self.releases.get(board_id) or []
 
     def find_release(self, board_id: str, name: str):
         """The build or release a package refers to. Packages store names, and a build's name
@@ -418,20 +428,112 @@ class AppState(QObject):
                 return r
         return None
 
-    def wanted_name(self, board_id: str, name: str) -> str:
-        """What a package's entry is called now (its tag, once the build has been tagged)."""
-        rel = self.find_release(board_id, name)
-        return rel.tag if rel else name
+    # packages ------------------------------------------------------------------
+    def entry_matches(self, board_id: str, entry: str) -> bool:
+        """Whether the board is on a package's entry: a CI build or release by commit, or a local
+        build by its exact image hash."""
+        from ..localbuild import LocalBuild
+        from ..suites import IMAGE
 
-    def suite_match(self, board_id: str) -> tuple[str | None, bool | None]:
-        """(wanted name, matches?) for the active package, or (None, None)."""
-        suite = self.suites.active
-        if not suite:
-            return None, None
-        wanted = suite.wanted(board_id)
-        if wanted is None:
-            return None, None
-        return self.wanted_name(board_id, wanted), self.runs(board_id, wanted)
+        if entry.startswith(IMAGE):
+            cur = self.history.current(board_id)
+            build = LocalBuild.loads(cur.build) if cur else None
+            return bool(build and build.image == entry[len(IMAGE):])
+        return self.runs(board_id, entry)
+
+    def differs(self, suite) -> list[str]:
+        """Board ids the package would change."""
+        return [bid for bid in suite.boards() if self.board(bid) and not self.entry_matches(bid, suite.wanted(bid))]
+
+    def car_state(self):
+        """("matches", package, []) when the car is in some package's state (the last saved or
+        loaded one first), ("changed", last package, [board ids]) when it has moved on from the
+        last one, or None when there are no packages."""
+        suites = [s for s in self.suites.suites if s.boards()]
+        last = self.suites.active
+        for s in ([last] if last in suites else []) + [s for s in suites if s is not last]:
+            if not self.differs(s):
+                return "matches", s, []
+        if last is not None:
+            return "changed", last, self.differs(last)
+        return ("other", None, []) if suites else None
+
+    def snapshot(self, name: str):
+        """A package of exactly what is on the car now. Local builds are kept by image hash
+        (their files are in the shared repo); boards with nothing recorded are left as they are."""
+        from ..localbuild import LocalBuild
+        from ..suites import IGNORE, IMAGE, Suite
+
+        versions, labels = {}, {}
+        for b in self.boards:
+            cur = self.history.current(b.id)
+            if not cur:
+                versions[b.id] = IGNORE
+                continue
+            shown, _tip, state = self.describe(cur)
+            build = LocalBuild.loads(cur.build)
+            if (state in ("", "ci") and not cur.tag.startswith("local:")) or not (build and build.image):
+                versions[b.id] = self.current(b.id).tag
+            else:
+                versions[b.id] = IMAGE + build.image
+                labels[b.id] = f"{shown} ({build.short})" if build.commit else shown
+                kept = self._kept(build.image)
+                if kept is not None:   # make sure the shared repo has it (it may have been offline)
+                    self.save_binary(build.image, kept)
+        return Suite(id="", name=name, versions=versions, labels=labels)
+
+    def build_for_image(self, image_hash: str):
+        """The provenance recorded the last time this exact image was programmed."""
+        from ..localbuild import LocalBuild
+
+        for rec in self.history.recent(5000):
+            b = LocalBuild.loads(rec.build)
+            if b and b.image == image_hash:
+                return b
+        return LocalBuild("unknown", image=image_hash)
+
+    def _kept(self, image_hash: str):
+        from ..github import cache_dir
+
+        d = cache_dir() / "kept"
+        return next(d.glob(f"{image_hash}.*"), None) if d.exists() else None
+
+    def fetch_binary(self, image_hash: str):
+        """Download a kept firmware file (call from a worker thread)."""
+        from ..github import cache_dir
+
+        local = self._kept(image_hash)
+        if local is not None:
+            return local
+        if not self.shared:
+            raise RuntimeError("Sign in to GitHub to fetch the kept firmware file")
+        return self._repo().fetch_binary(image_hash, cache_dir() / "kept")
+
+    def car_state_text(self) -> str:
+        cs = self.car_state()
+        if cs is None:
+            return "No packages yet"
+        kind, suite, _ = cs
+        if kind == "other":
+            return f"Not a saved {terms.set_}"
+        return f"Car matches {suite.name}" if kind == "matches" else f"Changed since {suite.name}"
+
+    def newer_builds(self, board_id: str) -> int:
+        """How many CI builds or releases are newer than what's on the board (0 if unknown)."""
+        have = self.version_on_car(board_id)
+        rels = self.releases.get(board_id) or []
+        cur = self.find_release(board_id, have) if have else None
+        if cur is None:
+            return 0
+        seen, n = set(), 0
+        for r in rels:   # newest first; a tag and its build are the same commit
+            if r is cur or (r.commit and r.commit == cur.commit):
+                return n
+            key = r.commit or r.tag
+            if key not in seen:
+                seen.add(key)
+                n += 1
+        return 0
 
     def runs(self, board_id: str, name: str) -> bool:
         """Whether the board is on that build or release, compared by commit where known."""

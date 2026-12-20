@@ -184,6 +184,18 @@ class StateRepo:
             self.put(target, Path(path).read_bytes(), f"Keep firmware file {Path(path).name}", None)
         return target
 
+    def fetch_binary(self, image_hash: str, dest_dir) -> Path:
+        """Download binaries/<image hash>.* (kept by save_binary) into dest_dir."""
+        tree = self.tree()
+        path = next((p for p in tree if p.startswith(f"binaries/{image_hash}")), None)
+        if path is None:
+            raise SyncError(f"The firmware file {image_hash[:12]} isn't in the shared repo")
+        out = Path(dest_dir) / Path(path).name
+        if not out.exists():
+            out.parent.mkdir(parents=True, exist_ok=True)
+            out.write_bytes(self.blob(tree[path]))
+        return out
+
     def push_file(self, key: str, path: str, text: str, message: str) -> None:
         """Write boards.yaml / suites.json. Raises ConflictError if changed remotely."""
         sha = self.shas.get(self.repo, key)

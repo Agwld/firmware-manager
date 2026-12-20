@@ -63,33 +63,49 @@ def test_open_board_and_flash_local_file(window, qtbot, srec, monkeypatch):
     assert window.home.recent.grid.count() == 6  # one row in Recent flashes
 
 
-def test_package_mismatch_shown(window):
-    s = window.state.suites.upsert(Suite(id="", name="FSG Endurance", versions={"vcu": "v1.0.0"}))
-    window.state.suites.set_active(s.id)
-    window.state.suites_edited()
-    assert "FSG Endurance package: v1.0.0" in window.home.tiles["vcu"].toolTip()
+def test_car_state_against_packages(window):
+    st = window.state
     panel = window.home.target
-    assert panel.name.text() == "FSG Endurance"
-    assert panel.sub.text() == "0 of 1 boards match"
-    assert panel.flash_btn.text() == "Program 1 board"
-    assert "FSG Endurance" in window.footer.target.text()
+    assert panel.name.text() == "No packages yet"
+    s = st.suites.upsert(Suite(id="", name="FSG Endurance", versions={"vcu": "v1.0.0"}))
+    st.suites.active_id = s.id
+    st.suites_edited()
+    assert panel.name.text() == "Changed since FSG Endurance"
+    assert panel.load_btn.text() == "Back to FSG Endurance"
+    assert window.footer.target.text() == "Changed since FSG Endurance"
+    st.history.record("vcu", "v1.0.0", "VCU.srec", "x", "can", "simulated", True)
+    st.history_changed.emit("vcu")
+    assert panel.name.text() == "FSG Endurance" and panel.sub.text() == "The car matches this package"
+    assert window.footer.target.text() == "Car matches FSG Endurance"
+
+
+def test_save_the_car_keeps_local_builds_by_image(window):
+    from firmware_manager.localbuild import LocalBuild
+
+    st = window.state
+    st.history.record("vcu", "local:abc1234", "VCU.srec", "x", "usb", "simulated", True,
+                      build=LocalBuild("local", "abc1234" + "0" * 33, "main", True, image="f" * 64).dumps())
+    suite = st.snapshot("After testing")
+    assert suite.versions["vcu"] == "image:" + "f" * 64
+    assert suite.label("vcu").startswith("Local build")
+    st.suites.upsert(suite)
+    assert st.car_state()[0] == "matches"
 
 
 def test_package_flash_brings_board_in_line(window, qtbot, monkeypatch, srec):
     from firmware_manager.ui.batch import BatchFlashDialog
 
     s = window.state.suites.upsert(Suite(id="", name="FSG Endurance", versions={"vcu": "v1.0.0"}))
-    window.state.suites.set_active(s.id)
-    window.state.suites_edited()
     fw = srec()
     monkeypatch.setattr("firmware_manager.ui.workers.GitHubClient.download", lambda *a, **k: fw)
-    dlg = BatchFlashDialog(window.state, ["vcu"], window)
+    dlg = BatchFlashDialog(window.state, s, window)
     assert dlg.go_btn.isEnabled()
     dlg._start()
     qtbot.waitUntil(lambda: not dlg.busy(), timeout=20000)
     assert dlg.results["vcu"] == "ok", dlg.results
     assert window.state.history.current("vcu").tag == "v1.0.0"
-    assert window.home.target.sub.text() == "1 of 1 boards match"
+    assert window.home.target.sub.text() == "The car matches this package"
+    assert window.state.suites.active_id == s.id   # loading it makes it the one "changed since" refers to
 
 
 def test_carousel_when_boards_overflow(window, qtbot):
@@ -167,12 +183,10 @@ def test_package_flash_skips_boards_that_are_not_connected(window, qtbot, monkey
 
     window.state.releases["dash"] = window.state.releases["vcu"]
     s = window.state.suites.upsert(Suite(id="", name="FSG Endurance", versions={"vcu": "v1.0.0", "dash": "v1.0.0"}))
-    window.state.suites.set_active(s.id)
-    window.state.suites_edited()
     fw = srec()
     monkeypatch.setattr("firmware_manager.ui.workers.GitHubClient.download", lambda *a, **k: fw)
     monkeypatch.setenv("SUFST_FM_SIM_OFFLINE", "dash")
-    dlg = BatchFlashDialog(window.state, ["vcu", "dash"], window)
+    dlg = BatchFlashDialog(window.state, s, window)
     assert dlg.windowTitle() == "Load the FSG Endurance package"
     dlg._start()
     qtbot.waitUntil(lambda: not dlg.busy(), timeout=30000)
@@ -241,9 +255,7 @@ def test_package_skips_boards_known_to_be_offline(window, qtbot, monkeypatch):
     _probe(window, qtbot, monkeypatch, "vcu=v0.9.0")
     _probe(window, qtbot, monkeypatch, "vcu=v0.9.0", offline="vcu")
     s = window.state.suites.upsert(Suite(id="", name="FSG Endurance", versions={"vcu": "v1.0.0"}))
-    window.state.suites.set_active(s.id)
-    window.state.suites_edited()
-    dlg = BatchFlashDialog(window.state, ["vcu"], window)
+    dlg = BatchFlashDialog(window.state, s, window)
     assert dlg.status["vcu"].text() == "Not connected" and not dlg.queue
 
 
@@ -338,7 +350,7 @@ def test_trackside_local_build(window, qtbot, monkeypatch, tmp_path):
     # ...and once tagged, the tag
     st.releases["vcu"] = [replace(build, tag="v1.1.0", kind="release")]
     assert st.version_on_car("vcu") == "v1.1.0"
-    assert window.home.tiles["vcu"].chip() == ("Current", "ok")
+    assert window.home.tiles["vcu"].chip() == ("Latest", "ok")
 
     # had CI produced a different binary, it would stay a local build, marked untrackable
     st.releases["vcu"] = [replace(build, hashes={"VCU.srec": "0" * 64})]
@@ -354,11 +366,11 @@ def test_package_still_matches_after_the_build_is_tagged(window):
     st.releases["vcu"] = [build]
     st.history.record("vcu", "3f9a2c1", "VCU.srec", "x", "can", "simulated", True)
     st.suites.upsert(Suite(id="", name="FSG Endurance", versions={"vcu": "3f9a2c1"}))
-    st.suites.active_id = st.suites.suites[-1].id
-    assert st.suite_match("vcu") == ("3f9a2c1", True)
+    suite = st.suites.suites[0]
+    assert st.entry_matches("vcu", "3f9a2c1") and not st.differs(suite)
     st.releases["vcu"] = [replace(build, tag="v2.1", kind="release")]   # tagged later
     assert st.version_on_car("vcu") == "v2.1"
-    assert st.suite_match("vcu") == ("v2.1", True)
+    assert not st.differs(suite) and st.car_state()[0] == "matches"
 
 
 def test_no_stray_windows_when_dialogs_open(window, qtbot):
@@ -421,3 +433,26 @@ def test_program_dialog_shows_progress_in_place(window, qtbot, srec, monkeypatch
     assert seen["btn"] == "Done" and "OK:" in seen["log"]
     assert seen["h0"] == seen["h1"]   # nothing resized
     assert page.run is None
+
+
+def test_load_package_with_a_kept_local_build(window, qtbot, srec):
+    """A package saved while a board ran a local build restores that exact file."""
+    from firmware_manager.image import hash_file
+    from firmware_manager.localbuild import LocalBuild
+    from firmware_manager.ui.batch import BatchFlashDialog
+
+    st = window.state
+    fw = srec()
+    image = hash_file(fw)
+    st.save_binary(image, fw)   # done when the local build was programmed
+    st.history.record("vcu", "local:abc1234", fw.name, "x", "usb", "simulated", True,
+                      build=LocalBuild("local", "abc1234" + "0" * 33, "main", True, image=image).dumps())
+    suite = st.suites.upsert(st.snapshot("Track day"))
+    st.history.record("vcu", "v1.0.0", "VCU.srec", "x", "can", "simulated", True)   # moved on since
+    assert st.car_state()[0] == "other"   # not in any saved state now
+    dlg = BatchFlashDialog(st, suite, window)
+    assert len(dlg.queue) == 1
+    dlg._start()
+    qtbot.waitUntil(lambda: not dlg.busy(), timeout=20000)
+    assert dlg.results["vcu"] == "ok", dlg.results
+    assert st.car_state()[0] == "matches"

@@ -38,7 +38,7 @@ def test_status_states(tmp_path):
     assert compute_status(None, None, rels).state == State.NEVER_FLASHED
     h.record("vcu", "v1.1.0", "", "", "can", "x", True)
     cur = h.current("vcu")
-    assert compute_status(cur, cur, rels).state == State.UPDATE_AVAILABLE
+    assert compute_status(cur, cur, rels).state == State.UP_TO_DATE   # older, but no target to judge by
     assert compute_status(cur, cur, None).state == State.UNKNOWN
     h.record("vcu", "v1.2.0", "", "", "can", "x", True)
     cur = h.current("vcu")

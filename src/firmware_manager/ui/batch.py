@@ -12,13 +12,17 @@ from .workers import FlashRun
 
 
 class BatchFlashDialog(Sheet):
-    def __init__(self, state: AppState, board_ids: list[str], parent=None):
-        self.suite = state.suites.active
-        name = self.suite.name if self.suite else "?"
-        super().__init__(f"Load the {name} {terms.set_}", parent=parent, width=580)
+    """Load a package: program each board that isn't already in the package's state, one after
+    another. Boards set to "Leave as is", and boards already on their build, aren't touched."""
+
+    def __init__(self, state: AppState, suite, parent=None):
+        from ..suites import IMAGE
+
+        self.suite = suite
+        super().__init__(f"Load the {suite.name} {terms.set_}", parent=parent, width=660)
         self.state = state
         self.run: FlashRun | None = None
-        self.queue: list[tuple] = []   # (board, release, asset)
+        self.queue: list[tuple] = []   # (board, entry, release, asset)
         self.results: dict[str, str] = {}
 
         box = Section()
@@ -26,12 +30,14 @@ class BatchFlashDialog(Sheet):
         grid.setColumnMinimumWidth(0, 0)
         self.status: dict[str, QLabel] = {}
         self.bars: dict[str, QProgressBar] = {}
-        for i, bid in enumerate(board_ids):
+        for i, bid in enumerate(suite.boards()):
             b = state.board(bid)
-            if not b or not self.suite:
+            if not b:
                 continue
-            rel = state.find_release(bid, self.suite.wanted(bid))   # by tag, or by commit once tagged
-            want = rel.tag if rel else self.suite.wanted(bid)
+            entry = suite.wanted(bid)
+            local = entry.startswith(IMAGE)
+            rel = None if local else state.find_release(bid, entry)   # by tag, or by commit once tagged
+            want = suite.label(bid) if local else (rel.tag if rel else entry)
             asset = rel.pick_asset(b.asset) if rel else None
             name = QLabel(f"<b>{b.name}</b>")
             change = QLabel(f"{state.version_on_car(bid) or 'No record'}  →  {want}")
@@ -42,18 +48,22 @@ class BatchFlashDialog(Sheet):
             bar = QProgressBar()
             bar.setTextVisible(False)
             bar.setFixedWidth(110)
-            problem = ("Not connected" if state.presence(bid) == "offline" else
-                       "Release not found" if not rel else "No firmware file" if not asset else
-                       "Can't use this link" if not (state.settings.backend == "simulated"
-                                                     or b.supports(state.settings.transport)) else "")
+            same = state.entry_matches(bid, entry)
+            problem = ("Already on it" if same else
+                       "Not connected" if state.presence(bid) == "offline" else
+                       "" if local else
+                       "Build not found" if not rel else "No firmware file" if not asset else "")
+            if not problem and not (state.settings.backend == "simulated" or b.supports(state.settings.transport)):
+                problem = "Can't use this link"
             if problem:
                 st.setText(problem)
-                st.setStyleSheet(f"color:{theme.P.muted if problem == 'Not connected' else theme.BAD}")
+                quiet = problem in ("Not connected", "Already on it")
+                st.setStyleSheet(f"color:{theme.GOOD if same else theme.P.muted if quiet else theme.BAD}")
                 bar.hide()
             else:
                 st.setText("Waiting")
                 st.setObjectName("muted")
-                self.queue.append((b, rel, asset))
+                self.queue.append((b, entry, rel, asset))
             for w in (name, change, st):
                 w.setMinimumHeight(26)
             for c, w in enumerate((name, change, bar, st)):
@@ -62,11 +72,12 @@ class BatchFlashDialog(Sheet):
         grid.setColumnStretch(1, 1)
         self.add(box)
         # the safety box until it starts, then the log in exactly its place
-        self.box = self.add(SafetyOrLog(width=580 - 56, progress=False))
+        self.box = self.add(SafetyOrLog(width=660 - 56, progress=False))
         self.log = self.box.log
         self.close_btn = self.button("Cancel", self._close)
         n = len(self.queue)
-        self.go_btn = self.button(f"Program {n} board{'s' if n != 1 else ''}", self._start, primary=True)
+        self.go_btn = self.button(f"Program {n} board{'s' if n != 1 else ''}" if n else "Already loaded",
+                                  self._start, primary=True)
         self.go_btn.setEnabled(bool(self.queue))
 
     def _start(self) -> None:
@@ -80,13 +91,22 @@ class BatchFlashDialog(Sheet):
             self.run = None
             self.close_btn.setText("Close")
             self._summarise()
+            if all(v == "ok" for v in self.results.values()):   # the car is in this package's state now
+                self.state.suites.active_id = self.suite.id
+                self.state.suites_edited(f"Load {terms.set_} {self.suite.name}")
             self.state.sync()
             return
-        b, rel, asset = self.queue.pop(0)
+        b, entry, rel, asset = self.queue.pop(0)
         st, bar = self.status[b.id], self.bars[b.id]
         st.setText("Programming…")
-        self.log.appendPlainText(f"--- {b.name}: {rel.tag}")
-        run = FlashRun(b, self.state.settings, self.state.history, release=rel, asset=asset)
+        self.log.appendPlainText(f"--- {b.name}: {self.suite.label(b.id)}")
+        if rel is not None:
+            run = FlashRun(b, self.state.settings, self.state.history, release=rel, asset=asset)
+        else:   # a local build kept in the shared repo by its image hash
+            image = entry.split(":", 1)[1]
+            build = self.state.build_for_image(image)
+            run = FlashRun(b, self.state.settings, self.state.history, build=build,
+                           fetch=lambda image=image: self.state.fetch_binary(image))
         run.signals.log.connect(self.log.appendPlainText)
         run.signals.progress.connect(lambda phase, pct, st=st, bar=bar: (bar.setValue(pct),
                                                                          st.setText(phase)))

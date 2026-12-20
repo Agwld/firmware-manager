@@ -50,8 +50,9 @@ class FlashRun(QRunnable):
 
     def __init__(self, board: Board, settings: Settings, history: History,
                  release: Release | None = None, asset: Asset | None = None,
-                 local_file: Path | None = None, build=None, tag: str | None = None):
+                 local_file: Path | None = None, build=None, tag: str | None = None, fetch=None):
         super().__init__()
+        self.fetch = fetch  # callable returning the file, run on the worker (a package's local build)
         self.build = build  # LocalBuild provenance (see localbuild.py); made for CI builds too
         self.tag = tag      # name to record, when the caller already knows it
         self.board, self.settings, self.history = board, settings, history
@@ -87,7 +88,11 @@ class FlashRun(QRunnable):
         asset_name = self.asset.name if self.asset else (self.local_file.name if self.local_file else "")
         sha = ""
         try:
-            if self.local_file:
+            if self.fetch is not None:
+                self.log("Fetching the kept firmware file from the shared repo...")
+                self.local_file = fw = self.fetch()
+                asset_name = fw.name
+            elif self.local_file:
                 fw = self.local_file
             else:
                 assert self.release and self.asset
