@@ -39,7 +39,7 @@ plugging in an ST-Link.
 - **Shared between everyone.** Boards, packages and history sync through a private GitHub repo, so
   every copy of the app shows the same state (see below).
 - **Bootloaders.** A page in the header holds one OpenBLT bootloader (.elf) per chip family and
-  installs it on any board over an ST-Link (STM32CubeProgrammer). The ST-Link reads the chip, the
+  installs it on any board over an ST-Link, using the OpenOCD that ships inside the app. The ST-Link reads the chip, the
   app picks the matching file and writes the board's CAN IDs, CAN-S pins and bitrate into a
   settings block at the end of the bootloader (docs/bootloader-settings.md). ST-Link is also a
   programming link next to CAN, USB, Serial and OTA.

@@ -33,7 +33,6 @@ FAMILIES = {
     0x452: "STM32F72x/F73x",
     0x413: "STM32F405/407/415/417",
     0x419: "STM32F42x/F43x",
-    0x450: "STM32H74x/H75x",
 }
 
 # Pins that can carry CAN on the STM32F7 (peripheral, RX pin, TX pin)

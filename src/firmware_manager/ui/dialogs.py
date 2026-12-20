@@ -150,11 +150,9 @@ class SettingsDialog(Sheet):
         self.usb_note = QLabel("No settings for USB.")
         self.usb_note.setObjectName("muted")
         conn.full(self.usb_note)
-        from ..flasher.stlink import find_cli
-        cli = find_cli()
-        self.stlink_note = QLabel("Uses STM32CubeProgrammer." if cli else
-                                  "STM32CubeProgrammer not found. Install it from st.com.")
-        self.stlink_note.setToolTip(cli[-1] if cli else "It also comes with STM32CubeIDE.")
+        from ..flasher.stlink import find_openocd
+        self.stlink_note = QLabel("No settings for ST-Link." if find_openocd() else
+                                  "OpenOCD is missing from this copy of the app. Reinstall it.")
         self.stlink_note.setObjectName("muted")
         conn.full(self.stlink_note)
         self.add(conn)

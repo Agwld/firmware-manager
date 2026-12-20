@@ -63,43 +63,55 @@ def test_openblt_checksum_makes_the_vector_table_sum_to_zero():
     assert openblt_checksum([(0x08000000, vec)]) == [(0x08000000, vec)]   # no vector table at the app start
 
 
-def _fake_cli(tmp_path, body):
-    f = tmp_path / "fake_cli.py"
-    f.write_text("import sys\n" + body)
+def _fake_openocd(tmp_path, body, name="fake_openocd.py"):
+    f = tmp_path / name
+    f.write_text("import sys\nargs = sys.argv[1:]\n" + body)
     return [sys.executable, str(f)]
 
 
-def test_stlink_runner_reports_progress_and_errors(tmp_path):
-    fw = write_srec([(APP_START, b"\x01" * 64)], tmp_path / "app.srec")
-    ok = _fake_cli(tmp_path, "print('ST-LINK SN : 123')\nprint('Device ID   : 0x449')\n"
-                             "print('Device name : STM32F74x/STM32F75x')\n"
-                             "print('Download in Progress:')\n"
-                             "sys.stdout.write('\\r 10%\\r 55%\\r100%\\n')\nprint('File download complete')\n")
-    rep = PrintReporter(lambda _t: None)
-    fl = StLinkFlasher(cli=ok)
-    assert fl.device(rep) == (0x449, "STM32F74x/STM32F75x")
-    fl.write(fw, rep)
-    assert ("Programming", 55) in rep.phases and not any("%" in line for line in rep.lines)
+IDCODE = "if any(a.startswith('mdw') for a in args):\n    print('0xe0042000: 10016449')\n"
 
-    no_probe = StLinkFlasher(cli=_fake_cli(tmp_path, "print('Error: No ST-LINK detected!')\nsys.exit(1)\n"))
+
+def test_openocd_runner_reads_the_chip_and_reports_phases(tmp_path):
+    fw = write_srec([(APP_START, b"\x01" * 64)], tmp_path / "app.srec")
+    ok = _fake_openocd(tmp_path, IDCODE + "print('Info : clock speed 2000 kHz')\n"
+                       "print('** Programming Started **')\nprint('** Programming Finished **')\n"
+                       "print('** Verify Started **')\nprint('** Verified OK **')\n")
+    rep = PrintReporter(lambda _t: None)
+    fl = StLinkFlasher(openocd=ok)
+    assert fl.device(rep) == (0x449, "STM32F74x/F75x")
+    fl.write(fw, rep, erase_all=True)
+    assert ("Verifying", 98) in rep.phases and rep.phases[-1] == ("Done", 100)
+
+    no_probe = StLinkFlasher(openocd=_fake_openocd(tmp_path, "print('Error: open failed')\nsys.exit(1)\n", "a.py"))
     with pytest.raises(NotConnected, match="No ST-Link"):
         no_probe.write(fw, rep)
-    no_chip = StLinkFlasher(cli=_fake_cli(tmp_path, "print('Error: No STM32 target found!')\nsys.exit(1)\n"))
+    no_chip = StLinkFlasher(openocd=_fake_openocd(
+        tmp_path, "print('Error: init mode failed (unable to connect to the target)')\nsys.exit(1)\n", "b.py"))
     with pytest.raises(NotConnected, match="no answer from the chip"):
         no_chip.write(fw, rep)
-    other = StLinkFlasher(cli=_fake_cli(tmp_path, "print('Error: failed to erase memory')\nsys.exit(1)\n"))
-    with pytest.raises(FlashError, match="failed to erase memory"):
-        other.write(fw, rep)
+    bad = StLinkFlasher(openocd=_fake_openocd(
+        tmp_path, "print('Error: flash write failed')\nprint('** Programming Failed **')\nsys.exit(1)\n", "c.py"))
+    with pytest.raises(FlashError, match="flash write failed"):
+        bad.write(fw, rep)
+    with pytest.raises(FlashError, match="isn't supported"):
+        fl.write(fw, rep, device_id=0x999)
 
 
-def test_stlink_app_write_adds_the_checksum(tmp_path):
+def test_openocd_commands_and_app_checksum(tmp_path):
     vec = b"".join((0x20050000 + i).to_bytes(4, "little") for i in range(7))
     fw = write_srec([(APP_START, vec + b"\x00" * 0x200)], tmp_path / "app.srec")
     seen = tmp_path / "seen.txt"
-    cli = _fake_cli(tmp_path, f"i = sys.argv.index('-w')\nopen({str(seen)!r}, 'w').write(sys.argv[i + 1])\n")
+    cli = _fake_openocd(tmp_path, IDCODE + f"open({str(seen)!r}, 'a').write(' | '.join(args) + '\\n')\n")
     from firmware_manager.config import Settings
     from firmware_manager.flasher.base import FlashJob
-    StLinkFlasher(cli=cli).flash(FlashJob(board(), fw, Settings()), PrintReporter(lambda _t: None))
-    written = Path(seen.read_text())
+    StLinkFlasher(openocd=cli).flash(FlashJob(board(), fw, Settings()), PrintReporter(lambda _t: None))
+    calls = seen.read_text().splitlines()
+    assert "target/stm32f7x.cfg" in calls[-1] and "stm32f2x mass_erase 0" not in calls[-1]
+    prog = next(a for a in calls[-1].split(" | ") if a.startswith("program "))
+    written = Path(prog[len("program {"):prog.index("}")])
     data = load(written)[0][1]
     assert data[CHECKSUM_OFFSET:CHECKSUM_OFFSET + 4] != b"\x00\x00\x00\x00"
+    seen.write_text("")
+    StLinkFlasher(openocd=cli).install_bootloader(fw, PrintReporter(lambda _t: None), 0x449)
+    assert "stm32f2x mass_erase 0" in seen.read_text()

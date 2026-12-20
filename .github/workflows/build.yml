@@ -44,6 +44,7 @@ jobs:
           python-version: "3.12"
       - run: pip install -e ".[dev]"
       - run: python tools/fetch_openblt.py
+      - run: python tools/fetch_openocd.py
       - name: Tests on Windows (named-pipe handover, DWM corners, file paths)
         env:
           QT_QPA_PLATFORM: offscreen

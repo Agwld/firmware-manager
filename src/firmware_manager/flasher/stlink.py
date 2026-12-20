@@ -1,4 +1,5 @@
-"""Programming over an ST-Link (SWD) with ST's STM32CubeProgrammer command-line tool.
+"""Programming over an ST-Link (SWD) with OpenOCD, which ships inside the app (xPack build,
+GPLv2, https://github.com/xpack-dev-tools/openocd-xpack), so nothing else needs installing.
 
 Used for two things: installing a bootloader on a board that has none (whole chip erased, then
 the bootloader written at 0x08000000), and programming an application over SWD as a link
@@ -9,7 +10,6 @@ openblt_checksum().
 
 from __future__ import annotations
 
-import glob
 import os
 import re
 import shutil
@@ -20,50 +20,8 @@ from pathlib import Path
 from ..image import APP_START, Segments, load, write_srec
 from .base import FlashCancelled, FlashError, FlashJob, NotConnected, Reporter
 
-CLI = "STM32_Programmer_CLI"
-
-# Where STM32CubeProgrammer, or the copy inside STM32CubeIDE, usually lives
-_WINDOWS = [
-    r"C:\Program Files\STMicroelectronics\STM32Cube\STM32CubeProgrammer\bin\STM32_Programmer_CLI.exe",
-    r"C:\Program Files (x86)\STMicroelectronics\STM32Cube\STM32CubeProgrammer\bin\STM32_Programmer_CLI.exe",
-    r"C:\ST\STM32CubeIDE_*\STM32CubeIDE\plugins\com.st.stm32cube.ide.mcu.externaltools.cubeprogrammer.*"
-    r"\tools\bin\STM32_Programmer_CLI.exe",
-]
-_OTHER = [
-    "/Applications/STMicroelectronics/STM32Cube/STM32CubeProgrammer/STM32CubeProgrammer.app/Contents/MacOs/bin/"
-    "STM32_Programmer_CLI",
-    os.path.expanduser("~/STMicroelectronics/STM32Cube/STM32CubeProgrammer/bin/STM32_Programmer_CLI"),
-    "/opt/st/stm32cubeide_*/plugins/com.st.stm32cube.ide.mcu.externaltools.cubeprogrammer.*/tools/bin/"
-    "STM32_Programmer_CLI",
-]
-
 # OpenBLT on the STM32F7 keeps a checksum of the application's first 7 vectors at this offset
 CHECKSUM_OFFSET = 0x1C8
-
-# DBGMCU device IDs STM32CubeProgrammer reports, for picking the bootloader that fits the chip
-DEVICES = {
-    0x449: "STM32F74x/F75x",
-    0x451: "STM32F76x/F77x",
-    0x452: "STM32F72x/F73x",
-    0x413: "STM32F405/407/415/417",
-    0x419: "STM32F42x/F43x",
-    0x450: "STM32H74x/H75x",
-}
-
-
-def find_cli() -> list[str] | None:
-    """The command to run STM32CubeProgrammer's CLI, or None when it isn't installed."""
-    env = os.environ.get("SUFST_FM_STM32_PROGRAMMER")
-    if env:
-        return [env]
-    found = shutil.which(CLI)
-    if found:
-        return [found]
-    for pattern in (_WINDOWS if sys.platform == "win32" else _OTHER):
-        hits = sorted(glob.glob(pattern))
-        if hits:
-            return [hits[-1]]   # the newest CubeIDE when several are installed
-    return None
 
 
 def openblt_checksum(segments: Segments, base: int = APP_START) -> Segments:
@@ -93,100 +51,123 @@ def openblt_checksum(segments: Segments, base: int = APP_START) -> Segments:
     return out
 
 
-def _chunks(stream):
-    buf = ""
-    while True:
-        c = stream.read(1)
-        if not c:
-            break
-        if c in "\r\n":
-            if buf:
-                yield buf
-            buf = ""
-        else:
-            buf += c
-    if buf:
-        yield buf
+# OpenOCD target script per chip family (DBGMCU device ID, read at 0xE0042000)
+TARGET_CFG = {0x449: "stm32f7x.cfg", 0x451: "stm32f7x.cfg", 0x452: "stm32f7x.cfg",
+              0x413: "stm32f4x.cfg", 0x419: "stm32f4x.cfg"}
+IDCODE_ADDR = 0xE0042000
 
 
-_PCT = re.compile(r"(\d{1,3})\s*%")
-_NO_PROBE = ("No ST-LINK detected", "No debug probe detected", "ST-LINK error (DEV_USB_COMM_ERR)")
-_NO_TARGET = ("No STM32 target found", "Unable to get core ID", "Target not found", "DEV_TARGET_NOT_CONNECTED")
+def find_openocd() -> Path | None:
+    """The OpenOCD executable: bundled with the app, else vendor/openocd in a source checkout,
+    else one on the PATH (developers)."""
+    exe = "openocd.exe" if sys.platform == "win32" else "openocd"
+    env = os.environ.get("SUFST_FM_OPENOCD")
+    if env:
+        return Path(env)
+    dirs = []
+    if getattr(sys, "frozen", False):   # PyInstaller
+        base = Path(getattr(sys, "_MEIPASS", Path(sys.executable).parent))
+        dirs += [base / "openocd", Path(sys.executable).parent / "openocd"]
+    here = Path(__file__).resolve()
+    dirs += [here.parents[1] / "vendor" / "openocd", here.parents[3] / "vendor" / "openocd"]
+    for d in dirs:
+        if (d / "bin" / exe).is_file():
+            return d / "bin" / exe
+    found = shutil.which("openocd")
+    return Path(found) if found else None
+
+
+def _tcl_path(p: Path) -> str:
+    return "{" + str(p).replace("\\", "/") + "}"
+
+
+_NO_PROBE = ("open failed", "No ST-LINK", "unable to find a matching", "couldn't open")
+_NO_TARGET = ("unable to connect to the target", "Target not examined", "target voltage may be too low",
+              "init mode failed")
+_PHASES = (("mass erase", "Erasing", 30), ("Programming Started", "Programming", 40),
+           ("Programming Finished", "Programming", 80), ("Verify Started", "Verifying", 85),
+           ("Verified OK", "Verifying", 98))
 
 
 class StLinkFlasher:
     name = "stlink"
 
-    def __init__(self, settings=None, cli: list[str] | None = None):
-        self.cli = cli
+    def __init__(self, settings=None, openocd: list[str] | None = None):
+        self.openocd = openocd   # command to run, for tests; else the bundled OpenOCD
 
     def _cmd(self) -> list[str]:
-        cli = self.cli or find_cli()
-        if not cli:
-            raise FlashError("STM32CubeProgrammer not found. Install it from st.com (it comes with STM32CubeIDE).")
-        return cli
+        if self.openocd:
+            return list(self.openocd)
+        exe = find_openocd()
+        if exe is None:
+            raise FlashError("OpenOCD is missing from this copy of the app. Reinstall it.")
+        return [str(exe)]
 
-    def _run(self, args: list[str], report: Reporter, phase: str) -> str:
-        """Run the CLI, passing its output to the log and its percentages to the progress bar."""
+    def _run(self, target_cfg: str, commands: list[str], report: Reporter) -> str:
+        """Run OpenOCD with the ST-Link and a target script, then `commands`, and shut down."""
+        args = ["-f", "interface/stlink.cfg", "-c", "set CPUTAPID 0", "-f", f"target/{target_cfg}",
+                "-c", "init"]
+        for c in commands + ["shutdown"]:
+            args += ["-c", c]
         proc = subprocess.Popen(self._cmd() + args, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                 text=True, errors="replace", bufsize=1,
                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         lines: list[str] = []
         assert proc.stdout is not None
-        for raw in _chunks(proc.stdout):   # progress bars redraw with \r, not new lines
+        for raw in proc.stdout:
             line = raw.rstrip()
             if report.cancelled():
                 proc.kill()
                 raise FlashCancelled("Cancelled")
             if not line.strip():
                 continue
-            low = line.lower()
-            if "erasing" in low or "mass erase" in low:
-                phase = "Erasing"
-            elif "download in progress" in low or "downloading" in low:
-                phase = "Programming"
-            elif "verifying" in low or "read progress" in low:
-                phase = "Verifying"
-            m = _PCT.search(line)
-            if m and not any(c.isascii() and c.isalpha() for c in line):   # a bare progress bar
-                report.progress(phase, int(m.group(1)))
-                continue
+            for key, phase, pct in _PHASES:
+                if key.lower() in line.lower():
+                    report.progress(phase, pct)
             lines.append(line)
             report.log(line)
         code = proc.wait()
         out = "\n".join(lines)
-        if any(s in out for s in _NO_PROBE):
+        if any(s.lower() in out.lower() for s in _NO_PROBE):
             raise NotConnected("No ST-Link found. Check the USB cable.")
-        if any(s in out for s in _NO_TARGET):
+        if any(s.lower() in out.lower() for s in _NO_TARGET):
             raise NotConnected("ST-Link found, but no answer from the chip. Check power and the SWD wiring.")
-        if code != 0 or "Error:" in out:
+        if "Programming Failed" in out or "Verify Failed" in out or code != 0:
             err = next((ln.split("Error:", 1)[1].strip() for ln in lines if "Error:" in ln), f"exit code {code}")
-            raise FlashError(f"STM32CubeProgrammer: {err}")
+            raise FlashError(f"OpenOCD: {err}")
         return out
 
     def device(self, report: Reporter) -> tuple[int, str]:
-        """(device ID, name) of the connected chip."""
-        out = self._run(["-c", "port=SWD", "mode=UR"], report, "Connecting")
-        m = re.search(r"Device ID\s*:\s*0x([0-9A-Fa-f]+)", out)
-        dev = int(m.group(1), 16) if m else 0
-        n = re.search(r"Device name\s*:\s*(.+)", out)
-        return dev, (n.group(1).strip() if n else DEVICES.get(dev, f"0x{dev:03X}"))
+        """(device ID, family name) of the connected chip."""
+        from ..bootloaders import FAMILIES
 
-    def write(self, image: Path, report: Reporter, erase_all: bool = False) -> None:
-        args = ["-c", "port=SWD", "mode=UR"]
+        report.progress("Connecting", 5)
+        out = self._run("stm32f7x.cfg", [f"mdw 0x{IDCODE_ADDR:08x}"], report)
+        m = re.search(r"0x[eE]0042000:\s*([0-9a-fA-F]{8})", out)
+        if not m:
+            raise FlashError("Couldn't read the chip type.")
+        dev = int(m.group(1), 16) & 0xFFF
+        return dev, FAMILIES.get(dev, f"device 0x{dev:03X}")
+
+    def write(self, image: Path, report: Reporter, erase_all: bool = False, device_id: int = 0x449) -> None:
+        cfg = TARGET_CFG.get(device_id)
+        if cfg is None:
+            raise FlashError(f"Chip 0x{device_id:03X} isn't supported over ST-Link yet.")
+        cmds = ["reset halt"]
         if erase_all:
-            args += ["-e", "all"]
-        args += ["-w", str(image), "-v", "-rst"]
-        report.progress("Connecting", 0)
-        self._run(args, report, "Erasing" if erase_all else "Programming")
+            cmds.append("stm32f2x mass_erase 0")
+        cmds += [f"program {_tcl_path(Path(image))} verify", "reset run"]
+        report.progress("Connecting", 5)
+        self._run(cfg, cmds, report)
         report.progress("Done", 100)
 
     def flash(self, job: FlashJob, report: Reporter) -> None:
         """Program an application over SWD, with OpenBLT's checksum so the bootloader starts it."""
         segs = openblt_checksum(load(job.firmware))
         fw = write_srec(segs, job.firmware.with_name(job.firmware.stem + "-swd.srec"))
-        self.write(fw, report)
+        dev, _name = self.device(report)
+        self.write(fw, report, device_id=dev)
 
-    def install_bootloader(self, image: Path, report: Reporter) -> None:
+    def install_bootloader(self, image: Path, report: Reporter, device_id: int) -> None:
         """Erase the whole chip and write the bootloader. The board has no application after."""
-        self.write(image, report, erase_all=True)
+        self.write(image, report, erase_all=True, device_id=device_id)

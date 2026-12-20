@@ -272,7 +272,7 @@ class BootloaderRun(QRunnable):
             if simulated:
                 SimulatedFlasher().flash(FlashJob(self.board, image, self.settings), self)
             else:
-                flasher.install_bootloader(image, self)
+                flasher.install_bootloader(image, self, dev)
         except NotConnected as exc:
             self.not_connected = True
             self._finish(False, str(exc), tag, asset, sha, started)
