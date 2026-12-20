@@ -33,9 +33,10 @@ class ProgramSheet(Sheet):
         self.go_btn = self.button(f"Program {what}" if len(what) < 18 else "Program", self._go, primary=True)
         self.go_btn.setMinimumWidth(self.go_btn.sizeHint().width() + 20)   # room for "Programming…"
         self.what = what
-        sp = self.cancel_btn.sizePolicy()
-        sp.setRetainSizeWhenHidden(True)
-        self.cancel_btn.setSizePolicy(sp)
+        for b in (self.cancel_btn, self.go_btn):   # hiding one never moves the other
+            sp = b.sizePolicy()
+            sp.setRetainSizeWhenHidden(True)
+            b.setSizePolicy(sp)
 
     def _go(self) -> None:
         if self.ok:   # finished: this is the Done button
@@ -55,6 +56,7 @@ class ProgramSheet(Sheet):
         self.cancel_btn.setText("Cancel")
         self.cancel_btn.setEnabled(True)
         self.cancel_btn.setVisible(True)
+        self.go_btn.setVisible(True)
         run.signals.log.connect(self.body_box.log.appendPlainText)
         run.signals.progress.connect(self.body_box.progress)
         run.signals.finished.connect(self._finished)
@@ -62,15 +64,18 @@ class ProgramSheet(Sheet):
     def _finished(self, ok: bool, msg: str) -> None:
         silent = not ok and getattr(self.run, "not_connected", False)
         cancelled = not ok and getattr(self.run, "cancelled", lambda: False)()
+        refused = not ok and getattr(self.run, "untouched", False)   # the build itself is wrong
         self.run, self.ok = None, ok
         from PySide6.QtWidgets import QApplication
         QApplication.alert(self)   # flash the taskbar if someone switched to another window
         self.body_box.result(ok, "Done. Verified." if ok else
+                             "Not programmed: this build overlaps the bootloader (see below)." if refused else
                              "Cancelled." if cancelled else
                              "The board didn't answer. Check it's powered, then try again." if silent else
                              "Failed. The board stays in its bootloader, so you can try again.")
         self.go_btn.setEnabled(True)
         self.go_btn.setText("Done" if ok else "Try again")   # a retry is right here, same build
+        self.go_btn.setVisible(not refused)   # the same file would only be refused again
         self.cancel_btn.setText("Close")
         self.cancel_btn.setEnabled(True)
         self.cancel_btn.setVisible(not ok)

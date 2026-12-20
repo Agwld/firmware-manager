@@ -21,6 +21,20 @@ class ImageError(ValueError):
     pass
 
 
+# Every board's OpenBLT bootloader takes the first 32 KiB of flash; applications start after it.
+BOOTLOADER_START, APP_START = 0x08000000, 0x08008000
+
+
+def bootloader_clash(segments: Segments) -> str | None:
+    """Why an image can't go through the bootloader, or None. A build still linked at
+    0x08000000 (as for an ST-Link) would overwrite the bootloader itself."""
+    low = min((a for a, d in segments if d), default=None)
+    if low is not None and BOOTLOADER_START <= low < APP_START:
+        return (f"This build starts at 0x{low:08X}, where the bootloader lives. Link it to start at "
+                f"0x{APP_START:08X} (FLASH ORIGIN in the linker script) to program it through the bootloader.")
+    return None
+
+
 def _merge(chunks: list[tuple[int, bytes]]) -> Segments:
     out: list[tuple[int, bytearray]] = []
     for addr, data in sorted(chunks, key=lambda c: c[0]):

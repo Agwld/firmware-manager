@@ -870,3 +870,19 @@ def test_says_when_a_commit_finishes_building_and_polls_while_it_builds(window, 
     st.message.connect(said.append)
     st._on_releases("vcu", [replace(building, checks="", assets=base.assets), base])
     assert said == ["VCU: c0ffee1 is built and ready to program."]
+
+
+def test_build_linked_over_the_bootloader_is_refused_before_anything_is_erased(window, qtbot, srec):
+    from firmware_manager.ui.workers import FlashRun
+
+    st = window.state
+    run = FlashRun(st.board("vcu"), st.settings, st.history, local_file=srec(base=0x08000000))
+    seen = []
+    run.signals.finished.connect(lambda ok, msg: seen.append((ok, msg)))
+    run.signals.log.connect(lambda t: seen.append(t))
+    run.run()
+    qtbot.waitUntil(lambda: any(isinstance(x, tuple) for x in seen), timeout=3000)
+    ok, msg = next(x for x in seen if isinstance(x, tuple))
+    assert not ok and "starts at 0x08000000" in msg and "0x08008000" in msg
+    assert not any(isinstance(x, str) and "Connecting" in x for x in seen)
+    assert st.history.current("vcu") is None and not st.history.for_board("vcu")   # nothing recorded

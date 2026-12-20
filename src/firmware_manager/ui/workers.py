@@ -66,6 +66,7 @@ class FlashRun(QRunnable):
         self.signals = FlashSignals()
         self._cancel = threading.Event()
         self.not_connected = False  # the board never answered (unpowered / unplugged)
+        self.untouched = False      # refused before connecting (e.g. a build over the bootloader)
 
     # Reporter protocol ------------------------------------------------------
     def log(self, text: str) -> None:
@@ -122,6 +123,11 @@ class FlashRun(QRunnable):
             from ..image import as_srec
             from ..github import cache_dir
             fw = as_srec(fw, cache_dir() / "converted")   # .hex / .elf -> .srec for the bootloader
+            from ..image import bootloader_clash, load
+            clash = bootloader_clash(load(fw))
+            if clash:   # checked before connecting: nothing is erased
+                self.untouched = True
+                raise FlashError(clash)
             flasher = make_flasher(self.settings)
             flasher.flash(FlashJob(self.board, fw, self.settings), self)
         except NotConnected as exc:
@@ -139,7 +145,7 @@ class FlashRun(QRunnable):
             self._finish(True, f"{self.board.name} is now running {what}", tag, asset_name, sha, started)
 
     def _finish(self, ok, msg, tag, asset, sha, started) -> None:
-        if not self.not_connected:  # nothing was written to a board that never answered
+        if not (self.not_connected or self.untouched):  # nothing was written: nothing to record
             try:
                 self.history.record(self.board.id, tag, asset, sha, self.settings.transport,
                                     self.settings.backend, ok, msg, started,
