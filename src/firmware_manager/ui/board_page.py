@@ -583,7 +583,7 @@ class BoardPage(QWidget):
             notes.append(f"{release.tag} isn't a tagged release.")
         elif release and release.prerelease:
             notes.append("This is a pre-release.")
-        if release is None:
+        if release is None and not any(x.startswith("This is a local build") for x in extra or []):
             notes.append("This is a local build, not built by GitHub.")
         warn = "\n".join(notes + (extra or []))
 
@@ -766,8 +766,13 @@ class BoardPage(QWidget):
                             tag=rel.tag if rel else None)
 
         stale = built is not None and datetime.now().astimezone() - built > timedelta(minutes=30)
+        extra = [f"This build is from {when(built)}."] if stale else []
+        if rel is None and build.source == "local" and build.commit:   # say what it's built on
+            extra.insert(0, f"This is a local build of {build.short}"
+                         + (f" on {build.branch}" if build.branch else "")
+                         + (" with uncommitted changes." if build.dirty else "."))
         self._program(name, rel, make, ask_note=build.source == "unknown",   # rel: a file matched to a GitHub build
-                      extra=[f"This build is from {when(built)}."] if stale else [])
+                      extra=extra)
 
     def _show_changes(self, row: int, _col: int) -> None:
         item = self.hist.item(row, 1)
