@@ -5,11 +5,10 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from PySide6.QtCore import Qt, Signal
-from PySide6.QtCore import QRectF
-from PySide6.QtGui import QColor, QPainter
+from PySide6.QtCore import QRectF, Qt, QUrl, Signal
+from PySide6.QtGui import QColor, QDesktopServices, QGuiApplication, QPainter
 from PySide6.QtWidgets import (
-    QAbstractItemView, QDialog, QFileDialog, QFrame, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QPlainTextEdit,
+    QAbstractItemView, QComboBox, QDialog, QMenu, QFileDialog, QFrame, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QPlainTextEdit,
     QPushButton, QStackedWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
@@ -36,6 +35,10 @@ CHECKS_TIP = {   # why a commit is marked, shown on hover and on the Tag button
     CHECKS_FAILED: "This commit built, but a check on GitHub failed.",
     "checks_running": "This commit built; checks on GitHub are still running.",
 }
+
+
+def _open(url: str) -> None:
+    QDesktopServices.openUrl(QUrl(url))
 
 
 def _when_col(r) -> str:
@@ -198,6 +201,15 @@ class BoardPage(QWidget):
             b.clicked.connect(lambda _c=False, i=i: self._show_tab(i))
             tabs.addWidget(b)
         tabs.addStretch()
+        # builds come from every branch: narrow the list to one (tags always show)
+        self.branch_box = QComboBox()
+        self.branch_box.setMinimumWidth(170)
+        self.branch_box.setToolTip("Show builds from one branch. Tagged releases always show.")
+        self.branch_box.currentIndexChanged.connect(lambda _i: self._fill_releases())
+        sp = self.branch_box.sizePolicy()
+        sp.setRetainSizeWhenHidden(True)
+        self.branch_box.setSizePolicy(sp)
+        tabs.addWidget(self.branch_box)
         box.addLayout(tabs)
         box.addSpacing(4)
 
@@ -221,6 +233,8 @@ class BoardPage(QWidget):
         self.table.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.table.itemSelectionChanged.connect(self._selection_changed)
         self.table.doubleClicked.connect(lambda _i: self._flash_selected())
+        self.table.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.table.customContextMenuRequested.connect(self._version_menu)
         rl.addWidget(self.table)
         self.empty_lbl = QLabel()
         self.empty_lbl.setObjectName("muted")
@@ -238,6 +252,8 @@ class BoardPage(QWidget):
         self.hist.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.hist.setSelectionMode(QAbstractItemView.NoSelection)
         self.hist.cellDoubleClicked.connect(self._show_changes)
+        self.hist.setContextMenuPolicy(Qt.CustomContextMenu)
+        self.hist.customContextMenuRequested.connect(self._history_menu)
         self.pages.addWidget(self.hist)
         box.addWidget(self.pages, 1)
         outer.addWidget(self.list_box, 1)
@@ -250,6 +266,7 @@ class BoardPage(QWidget):
     # ------------------------------------------------------------------ layout
     def _show_tab(self, i: int) -> None:
         self.pages.setCurrentIndex(i)
+        self.branch_box.setVisible(i == 0 and self.branch_box.count() > 2)
         for j, b in enumerate((self.tab_versions, self.tab_history)):
             b.setObjectName("tabOn" if i == j else "tabOff")
             b.style().unpolish(b)
@@ -352,6 +369,10 @@ class BoardPage(QWidget):
     def _fill_releases(self) -> None:
         b = self.board
         releases = self.state.visible_releases(b.id)
+        self._fill_branches(releases)
+        branch = self.branch_box.currentData() or ""
+        if branch:
+            releases = [r for r in releases if r.kind == "release" or r.branch == branch]
         cur = self.state.current(b.id)
         in_pkgs = {}   # commit or tag -> names of the packages that use it
         for suite in self.state.suites.suites:
@@ -432,6 +453,24 @@ class BoardPage(QWidget):
             idx = next((i for i, r in enumerate(releases) if r.tag == want), 0)
             self.table.selectRow(idx)
         self._selection_changed()
+
+    def _fill_branches(self, releases) -> None:
+        """Branches with builds, most recently built first; keeps the choice while it exists."""
+        names = []
+        for r in releases:   # newest first
+            if r.kind == "build" and r.branch and r.branch not in names:
+                names.append(r.branch)
+        want = self.branch_box.currentData() or ""
+        have = [self.branch_box.itemData(i) for i in range(self.branch_box.count())]
+        if have != [""] + names:
+            self.branch_box.blockSignals(True)
+            self.branch_box.clear()
+            self.branch_box.addItem("All branches", "")
+            for n in names:
+                self.branch_box.addItem(n, n)
+            self.branch_box.setCurrentIndex(max(0, self.branch_box.findData(want)))
+            self.branch_box.blockSignals(False)
+        self.branch_box.setVisible(self.pages.currentIndex() == 0 and len(names) > 1)
 
     def _fill_history(self) -> None:
         recs = self.state.history.for_board(self.board_id)
@@ -573,6 +612,91 @@ class BoardPage(QWidget):
             return
         self._program(r.tag, r, lambda _note: FlashRun(b, self.state.settings, self.state.history, release=r,
                                                        asset=asset))
+
+    def _version_menu(self, pos) -> None:
+        row = self.table.rowAt(pos.y())
+        if row < 0:
+            return
+        self.table.selectRow(row)
+        r, b = self._selected_release(), self.board
+        if not r or not b:
+            return
+        m = QMenu(self)
+        theme.round_menu(m)
+        prog = m.addAction(self.flash_btn.text(), self._flash_selected)
+        prog.setEnabled(self.flash_btn.isEnabled())
+        car_name, car_commit = self._car_commit()
+        if car_commit and r.commit and car_commit != r.commit:
+            m.addAction(f"Changes since {car_name} (on the car)", lambda: _open(
+                f"https://github.com/{b.repo}/compare/{car_commit}...{r.commit}"))
+        m.addSeparator()
+        if r.html_url:
+            m.addAction("Open on GitHub", lambda: _open(r.html_url))
+        if r.commit:
+            m.addAction("Copy commit hash", lambda: QGuiApplication.clipboard().setText(r.commit))
+        m.exec(self.table.viewport().mapToGlobal(pos))
+
+    def _car_commit(self) -> tuple[str, str]:
+        """(name, commit) of what's on the board: a GitHub build's commit, or the commit a local
+        build was made on top of."""
+        b = self.board
+        name = self.state.version_on_car(b.id) if b else None
+        if not name:
+            return "", ""
+        rel = self.state.find_release(b.id, name)
+        if rel is not None and rel.commit:
+            return rel.tag, rel.commit
+        cur = self.state.history.current(b.id)
+        build = LocalBuild.loads(cur.build) if cur else None
+        return (name, build.commit) if build and build.commit else (name, "")
+
+    def _history_menu(self, pos) -> None:
+        row = self.hist.rowAt(pos.y())
+        item = self.hist.item(row, 1) if row >= 0 else None
+        rec = next((x for x in self.state.history.for_board(self.board_id)
+                    if item and x.uid == item.data(Qt.UserRole)), None)
+        if rec is None:
+            return
+        name, _tip, _st = self.state.describe(rec)
+        m = QMenu(self)
+        theme.round_menu(m)
+        again = m.addAction(f"Program {name} again", lambda: self._program_again(rec))
+        again.setEnabled(self.run is None and self._again_source(rec) is not None)
+        build = LocalBuild.loads(rec.build)
+        if build and (build.diff or build.note or build.untracked):
+            m.addAction("Show changes", lambda: self._show_changes(row, 1))
+        m.addSeparator()
+        m.addAction("Copy SHA-256", lambda: QGuiApplication.clipboard().setText(rec.sha256))
+        m.exec(self.hist.viewport().mapToGlobal(pos))
+
+    def _again_source(self, rec):
+        """What to program to put a past version back: a GitHub build, or a kept file."""
+        b = self.board
+        rel = self.state.find_release(b.id, rec.tag) if b and not rec.tag.startswith("local:") else None
+        if rel is not None and rel.pick_asset(b.asset):
+            return rel
+        build = LocalBuild.loads(rec.build)
+        if build and build.image and (self.state._kept(build.image) or self.state.shared):
+            return build
+        return None
+
+    def _program_again(self, rec) -> None:
+        """Roll back (or forward) to a version from the history, e.g. the one before a test."""
+        b, src = self.board, self._again_source(rec)
+        if not b or src is None or self.run or not self._link_ok():
+            return
+        if isinstance(src, Release):
+            asset = src.pick_asset(b.asset)
+            self._program(src.tag, src, lambda _n: FlashRun(b, self.state.settings, self.state.history,
+                                                             release=src, asset=asset))
+            return
+        name, _tip, _st = self.state.describe(rec)
+
+        def make(_note: str):
+            return FlashRun(b, self.state.settings, self.state.history, build=src,
+                            tag=rec.tag if not rec.tag.startswith("local:") else None,
+                            fetch=lambda: self.state.fetch_binary(src.image))
+        self._program(name, None, make)
 
     def find_workspace_build(self) -> None:
         """Look for the newest build in the board's workspace (on opening the page, and whenever

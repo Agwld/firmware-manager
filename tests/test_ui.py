@@ -624,3 +624,32 @@ def test_program_your_build_finds_the_newest_build_in_the_workspace(window, srec
     window.state.settings.workspaces.pop("vcu")
     page.find_workspace_build()
     assert page.local_btn.text() == "Program a local build" and not page.file_link.isVisibleTo(page)
+
+
+def test_branch_filter_compare_link_and_program_again(window, qtbot, monkeypatch):
+    from dataclasses import replace
+
+    st = window.state
+    base = st.releases["vcu"][0]
+    main = replace(base, tag="aaaaaaa", name="", kind="build", commit="a" * 40, branch="main")
+    lc = replace(base, tag="bbbbbbb", name="", kind="build", commit="b" * 40, branch="launch-control")
+    st.releases["vcu"] = [lc, main, base]
+    st.history.record("vcu", "aaaaaaa", "VCU.srec", "x", "can", "simulated", True)
+    window.open_board("vcu")
+    page = window.page
+    assert page.branch_box.isVisibleTo(page)
+    assert [page.branch_box.itemText(i) for i in range(page.branch_box.count())] == \
+        ["All branches", "launch-control", "main"]
+    page.branch_box.setCurrentIndex(1)
+    shown = [page.table.item(i, 0).text() for i in range(page.table.rowCount())]
+    assert shown == ["bbbbbbb", "v1.0.0   First"]   # tags always show
+    assert page._car_commit() == ("aaaaaaa", "a" * 40)
+
+    # history: put the previous version back
+    st.history.record("vcu", "bbbbbbb", "VCU.srec", "x", "can", "simulated", True)
+    rec = next(r for r in st.history.for_board("vcu") if r.tag == "aaaaaaa")
+    assert page._again_source(rec) is main
+    seen = {}
+    monkeypatch.setattr(page, "_program", lambda what, rel, make, **k: seen.update(what=what, rel=rel))
+    page._program_again(rec)
+    assert seen == {"what": "aaaaaaa", "rel": main}
