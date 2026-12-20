@@ -10,7 +10,7 @@ from . import terms, theme
 from .batch import BatchFlashDialog
 from .board_page import BoardPage
 from .chrome import Background, Footer, Header, ResizeGrips, ThemeFade, WindowEdge
-from .dialogs import BoardDialog, HistoryDialog, SettingsDialog, SuitesDialog, save_car_as_package
+from .dialogs import BoardDialog, HistoryDialog, SettingsDialog, SuitesDialog
 from .home import HomePage
 from .libraries import LibrariesPage
 from .sheet import notify
@@ -61,7 +61,7 @@ class MainWindow(QMainWindow):
         self.home.edit_board.connect(self.edit_board)
         self.home.manage_suites.connect(self.open_packages)
         self.home.open_history.connect(self.open_history)
-        self.home.save_car.connect(self.save_car)
+        self.home.plan_suite.connect(self.plan_package)
         self.home.load_suite.connect(self.load_package)
         self.page.back.connect(self.go_home)
         self.page.edit_board.connect(self.edit_board)
@@ -189,8 +189,16 @@ class MainWindow(QMainWindow):
         finally:
             self._batch_running = False
 
-    def save_car(self) -> None:
-        save_car_as_package(self.state, self)
+    def plan_package(self) -> None:
+        from ..suites import Suite
+        from . import terms
+        from .dialogs import SuiteEditor
+
+        dlg = SuiteEditor(Suite(id="", name=""), self.state.boards, self.state.releases, self,
+                          self.state.local_builds())
+        if dlg.exec():
+            self.state.suites.upsert(dlg.suite)
+            self.state.suites_edited(f"Save {terms.set_} {dlg.suite.name}")
 
     def open_settings(self) -> None:
         if self.page.busy():

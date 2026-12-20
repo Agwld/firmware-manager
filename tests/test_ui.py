@@ -79,17 +79,27 @@ def test_car_state_against_packages(window):
     assert window.footer.target.text() == "Car matches FSG Endurance"
 
 
-def test_save_the_car_keeps_local_builds_by_image(window):
+def test_planner_offers_local_builds_from_testing(window):
     from firmware_manager.localbuild import LocalBuild
+    from firmware_manager.ui.dialogs import SuiteEditor
 
     st = window.state
     st.history.record("vcu", "local:abc1234", "VCU.srec", "x", "usb", "simulated", True,
                       build=LocalBuild("local", "abc1234" + "0" * 33, "main", True, image="f" * 64).dumps())
-    suite = st.snapshot("After testing")
-    assert suite.versions["vcu"] == "image:" + "f" * 64
-    assert suite.label("vcu").startswith("Local build")
-    st.suites.upsert(suite)
-    assert st.car_state()[0] == "matches"
+    builds = st.local_builds()
+    assert builds["vcu"][0][0] == "image:" + "f" * 64
+    assert builds["vcu"][0][1].startswith("Local build on abc1234")
+    dlg = SuiteEditor(Suite(id="", name=""), st.boards, st.releases, window, builds)
+    c = dlg.combos["vcu"]
+    c.setCurrentIndex(c.findData("image:" + "f" * 64))
+    for other in dlg.combos.values():
+        if not other.currentData() and other.count() > 1:
+            other.setCurrentIndex(1)
+    dlg.name.setText("Track day")
+    dlg._save()
+    assert dlg.suite.labels["vcu"].startswith("Local build on abc1234")
+    st.suites.upsert(dlg.suite)
+    assert not st.differs(dlg.suite) or "vcu" not in st.differs(dlg.suite)
 
 
 def test_package_flash_brings_board_in_line(window, qtbot, monkeypatch, srec):
@@ -447,7 +457,7 @@ def test_load_package_with_a_kept_local_build(window, qtbot, srec):
     st.save_binary(image, fw)   # done when the local build was programmed
     st.history.record("vcu", "local:abc1234", fw.name, "x", "usb", "simulated", True,
                       build=LocalBuild("local", "abc1234" + "0" * 33, "main", True, image=image).dumps())
-    suite = st.suites.upsert(st.snapshot("Track day"))
+    suite = st.suites.upsert(Suite(id="", name="Track day", versions={"vcu": "image:" + image}))
     st.history.record("vcu", "v1.0.0", "VCU.srec", "x", "can", "simulated", True)   # moved on since
     assert st.car_state()[0] == "other"   # not in any saved state now
     dlg = BatchFlashDialog(st, suite, window)

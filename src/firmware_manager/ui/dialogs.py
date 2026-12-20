@@ -635,8 +635,9 @@ class SuiteEditor(Sheet):
     """Plan a package (or change one): an exact build for every board. Every board starts with
     nothing picked, and Save stays off until each one has a build."""
 
-    def __init__(self, suite: Suite, boards: list[Board], releases: dict, parent=None):
+    def __init__(self, suite: Suite, boards: list[Board], releases: dict, parent=None, local_builds=None):
         super().__init__(f"Edit {suite.name}" if suite.id else f"Plan a {terms.set_}", parent=parent, width=560)
+        local_builds = local_builds or {}   # board id -> [(image:<hash>, label)] programmed at testing
         self.suite = suite
         top = Section()
         self.name = top.row("name", "Name", QLineEdit(suite.name))
@@ -648,8 +649,11 @@ class SuiteEditor(Sheet):
             c = QComboBox()
             c.addItem("Pick a build", "")
             want = suite.versions.get(b.id, IGNORE)
-            if want.startswith(IMAGE):   # a local build saved from the car
-                c.addItem(suite.label(b.id), want)
+            locals_ = list(local_builds.get(b.id, []))
+            if want.startswith(IMAGE) and all(v != want for v, _ in locals_):
+                locals_.insert(0, (want, suite.label(b.id)))
+            for value, label in locals_:   # builds made on a laptop, kept by their exact file
+                c.addItem(label, value)
             for r in releases.get(b.id) or []:
                 c.addItem(f"{r.tag}  ·  {_first_line_of(r)}" if r.kind == "build" else r.tag, r.tag)
             if want not in ("", IGNORE) and c.findData(want) < 0:
@@ -671,8 +675,8 @@ class SuiteEditor(Sheet):
     def _save(self) -> None:
         self.suite.name = self.name.text().strip()
         self.suite.versions = {bid: c.currentData() for bid, c in self.combos.items()}
-        self.suite.labels = {bid: lbl for bid, lbl in self.suite.labels.items()
-                             if self.suite.versions.get(bid, "").startswith(IMAGE)}
+        self.suite.labels = {bid: c.currentText() for bid, c in self.combos.items()
+                             if self.suite.versions[bid].startswith(IMAGE)}
         self.accept()
 
 
@@ -682,46 +686,9 @@ def _first_line_of(r) -> str:
     return text if len(text) <= 48 else text[:47] + "…"
 
 
-def save_car_as_package(state, parent) -> bool:
-    """Name it, tick the boards it should cover, then save exactly what's on them. Unticked boards
-    are left as they are whenever the package is loaded."""
-    sheet = Sheet(f"Save the car as a {terms.set_}", parent=parent, width=520)
-    box = Section()
-    name = box.row("name", "Name", QLineEdit())
-    name.setPlaceholderText("e.g. Testing 14 Dec, all good")
-    sheet.add(box)
-    snap = state.snapshot("")
-    boards = Section("Boards")
-    ticks: dict[str, QCheckBox] = {}
-    for b in state.boards:
-        entry = snap.wanted(b.id)
-        t = QCheckBox(b.name)
-        t.setChecked(entry is not None)
-        t.setEnabled(entry is not None)   # nothing recorded: nothing to save
-        what = QLabel(snap.label(b.id) if entry else "Nothing programmed yet")
-        what.setObjectName("muted")
-        r = boards.grid.rowCount()
-        boards.grid.addWidget(t, r, 0)
-        boards.grid.addWidget(what, r, 1)
-        ticks[b.id] = t
-    sheet.add(boards)
-    sheet.button("Cancel", sheet.reject)
-    sheet.button("Save", sheet.accept, primary=True)
-    if sheet.exec() != Sheet.Accepted or not name.text().strip():
-        return False
-    suite = state.snapshot(name.text().strip())
-    for bid, t in ticks.items():
-        if not t.isChecked():
-            suite.versions[bid] = IGNORE
-            suite.labels.pop(bid, None)
-    state.suites.upsert(suite)
-    state.suites.active_id = suite.id
-    state.suites_edited(f"Save the car as {terms.set_} {suite.name}")
-    return True
-
-
 class SuitesDialog(Sheet):
-    """Every package: load one, plan one, or save the car as one."""
+    """Every package: load, download, edit or plan one. Packages are always made by hand,
+    before testing or after it."""
 
     def __init__(self, state, parent=None):
         super().__init__(f"Firmware {terms.sets_}", parent=parent, width=600)
@@ -729,7 +696,6 @@ class SuitesDialog(Sheet):
         self.loaded = ""   # id of a package the person chose to load
         self.list = Section()
         self.add(self.list)
-        self.button("Save the car…", self._snapshot, left=True)
         self.button("Done", self.accept)
         self.button(f"Plan a {terms.set_}", self._new, primary=True)
         self._fill()
@@ -744,7 +710,7 @@ class SuitesDialog(Sheet):
                 w.deleteLater()
         suites = self.state.suites.suites
         if not suites:
-            empty = QLabel(f"No {terms.sets_} yet. Plan one from CI builds, or save the car once it works.")
+            empty = QLabel(f"No {terms.sets_} yet. Plan one by picking a build for every board.")
             empty.setObjectName("muted")
             empty.setWordWrap(True)
             lay.addWidget(empty, 0, 0, 1, 2)
@@ -786,7 +752,7 @@ class SuitesDialog(Sheet):
                 self.resize(self.width(), self.sizeHint().height())
 
     def _open_editor(self, suite: Suite) -> None:
-        dlg = SuiteEditor(suite, self.state.boards, self.state.releases, self)
+        dlg = SuiteEditor(suite, self.state.boards, self.state.releases, self, self.state.local_builds())
         if dlg.exec():
             self.state.suites.upsert(dlg.suite)
             self.state.suites_edited(f"Save {terms.set_} {dlg.suite.name}")
@@ -828,10 +794,6 @@ class SuitesDialog(Sheet):
                      "Delete", danger=True):
             self.state.suites.delete(s.id)
             self.state.suites_edited(f"Delete {terms.set_} {s.name}")
-            self._fill()
-
-    def _snapshot(self) -> None:
-        if save_car_as_package(self.state, self):
             self._fill()
 
 

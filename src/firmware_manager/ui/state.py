@@ -458,29 +458,31 @@ class AppState(QObject):
             return "changed", last, self.differs(last)
         return ("other", None, []) if suites else None
 
-    def snapshot(self, name: str):
-        """A package of exactly what is on the car now. Local builds are kept by image hash
-        (their files are in the shared repo); boards with nothing recorded are left as they are."""
+    def local_builds(self) -> dict[str, list[tuple[str, str]]]:
+        """Per board, the local builds that have been programmed (newest first), as package
+        entries ("image:<hash>", label): their exact files are kept, so a package made after
+        testing can include them."""
         from ..localbuild import LocalBuild
-        from ..suites import IGNORE, IMAGE, Suite
+        from ..suites import IMAGE
+        from .home import day
 
-        versions, labels = {}, {}
-        for b in self.boards:
-            cur = self.history.current(b.id)
-            if not cur:
-                versions[b.id] = IGNORE
+        out: dict[str, list[tuple[str, str]]] = {}
+        seen = set()
+        for rec in self.history.recent(5000):
+            if not rec.success:
                 continue
-            shown, _tip, state = self.describe(cur)
-            build = LocalBuild.loads(cur.build)
-            if (state in ("", "ci") and not cur.tag.startswith("local:")) or not (build and build.image):
-                versions[b.id] = self.current(b.id).tag
-            else:
-                versions[b.id] = IMAGE + build.image
-                labels[b.id] = f"{shown} ({build.short})" if build.commit else shown
-                kept = self._kept(build.image)
-                if kept is not None:   # make sure the shared repo has it (it may have been offline)
-                    self.save_binary(build.image, kept)
-        return Suite(id="", name=name, versions=versions, labels=labels)
+            build = LocalBuild.loads(rec.build)
+            if not build or build.source == "ci" or not build.image or build.image in seen:
+                continue
+            name, _tip, state = self.describe(rec)
+            if state == "ci":   # matched a CI build since: pick that from the builds instead
+                continue
+            seen.add(build.image)
+            base = f" on {build.short}" if build.commit else ""
+            who = f" · {rec.user}" if rec.user else ""
+            out.setdefault(rec.board_id, []).append(
+                (IMAGE + build.image, f"Local build{base} · {day(rec.finished_at)}{who}"))
+        return out
 
     def export_package(self, suite, dest) -> list[str]:
         """Write a zip with every board's firmware file in the package, plus manifest.json saying

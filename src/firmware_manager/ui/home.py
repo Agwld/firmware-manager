@@ -695,7 +695,7 @@ class TargetPanel(QFrame):
     loaded. Packages are save points, so nothing here says the car is wrong."""
 
     change = Signal()          # open the packages list
-    save = Signal()            # save the car as a package
+    plan = Signal()            # plan a new package
     load = Signal(str)         # load a package by id
 
     def __init__(self, state: AppState):
@@ -722,9 +722,9 @@ class TargetPanel(QFrame):
         lay.addSpacing(12)
         btns = QHBoxLayout()
         btns.setSpacing(10)
-        self.save_btn = QPushButton("Save the car…")
+        self.save_btn = QPushButton(f"Plan a {terms.set_}…")
         self.save_btn.setCursor(Qt.PointingHandCursor)
-        self.save_btn.clicked.connect(self.save.emit)
+        self.save_btn.clicked.connect(self.plan.emit)
         self.load_btn = QPushButton()
         self.load_btn.setObjectName("primary")
         self.load_btn.setCursor(Qt.PointingHandCursor)
@@ -749,13 +749,13 @@ class TargetPanel(QFrame):
         self._back = ""
         if cs is None:
             self.name.setText(f"No {terms.sets_} yet")
-            self.sub.setText("Save the car once it works, or plan one ahead.")
-            self.load_btn.setText(f"Plan a {terms.set_}")
+            self.sub.setText("Plan one before testing, or after it.")
+            self.load_btn.setText(f"Open {terms.sets_}")
             return
         kind, suite, changed = cs
         if kind == "other":
             self.name.setText(f"Not a saved {terms.set_}")
-            self.sub.setText(f"Save the car, or load a {terms.set_}.")
+            self.sub.setText(f"Load a {terms.set_}, or plan one for this state.")
             self.load_btn.setText(f"Load a {terms.set_}…")
             return
         if kind == "matches":
@@ -795,7 +795,7 @@ class HomePage(QWidget):
     add_board = Signal()
     edit_board = Signal(str)
     manage_suites = Signal()
-    save_car = Signal()
+    plan_suite = Signal()
     load_suite = Signal(str)
     open_history = Signal()
 
@@ -850,7 +850,7 @@ class HomePage(QWidget):
         self.recent.open_history.connect(self.open_history)
         self.recent.open_board.connect(self.open_board)
         self.target.change.connect(self.manage_suites)
-        self.target.save.connect(self.save_car)
+        self.target.plan.connect(self.plan_suite)
         self.target.load.connect(self.load_suite)
 
         state.boards_changed.connect(self.rebuild)
