@@ -18,6 +18,9 @@ FONT = "'Segoe UI Variable Text', 'Segoe UI', 'Inter', 'Helvetica Neue', Arial, 
 ACCENT = "#2a56c6"       # SUFST blue
 ACCENT_DEEP = "#1f43a0"
 ACCENT_LIGHT = "#8fb0ff"  # same hue, for small text on dark backgrounds
+# One type scale for the whole app (pt). Nothing else: odd sizes read as accidental.
+SMALL, BODY, SUB, TITLE, PAGE, HERO = 9, 10, 12, 15, 18, 26
+
 GOOD = "#34c759"
 BAD = "#ff5a52"
 
@@ -52,12 +55,14 @@ class Palette:
     shadow: int        # card drop-shadow alpha
     logo: str          # stag colour
     window_edge: str = "#3a3f48"   # thin edge round the window when it isn't maximised
+    button: str = "#22262d"        # secondary buttons: a fill, no outline
+    button_hover: str = "#2b3038"
 
 
 DARK = Palette(
     name="dark", dark=True, bg="#0f1115", bg2="#0b0c0f", glow="rgba(47,127,240,0.07)",
     fg="#f4f6f9", muted="#8b94a3", card="#181b20", card_line="#23272e", bar="#14171b",
-    line="#23272e", hover="#1f2329", field="#1b1f25",
+    line="#23272e", hover="#1f2329", field="#21252c",
     chip_ok_bg="rgba(52,199,89,0.13)", chip_ok_fg="#5fd37f",
     chip_na_bg="#23272e", chip_na_fg="#8b94a3", chip_bad_bg="rgba(255,90,82,0.14)",
     safety_bg="rgba(255,90,82,0.10)", safety_line="rgba(255,90,82,0.45)", safety_fg="#ff8a84",
@@ -68,12 +73,13 @@ DARK = Palette(
 LIGHT = Palette(
     name="light", dark=False, bg="#e9edf2", bg2="#e6e9f0", glow="rgba(42,86,198,0.06)",
     fg="#0b1b33", muted="#5f6f85", card="#f9fafc", card_line="#dbe1e9", bar="#f4f6f9",
-    line="#d6dde6", hover="#eef2f7", field="#ffffff",
+    line="#d6dde6", hover="#eef2f7", field="#eaeef3",
     chip_ok_bg="#e2f5e7", chip_ok_fg="#1f7a3a",
     chip_na_bg="#eef1f5", chip_na_fg="#6a7a90", chip_bad_bg="#ffecea",
     safety_bg="#fff1f0", safety_line="#f5b5b0", safety_fg="#b3261e",
     toggle="#e2e7ee", toggle_on="#ffffff",
     carbon=("#eef1f5", "#e6eaf0", "#f8f9fb"), carbon_alpha=1.0, window_edge="#b9c0ca", shadow=22, logo="#111317",
+    button="#dde3eb", button_hover="#d2d9e3",
 )
 
 PALETTES = {"dark": DARK, "light": LIGHT}
@@ -187,42 +193,42 @@ def stylesheet() -> str:
     menu_hover = accent_tint()
     return f"""
 * {{ font-family: {FONT}; }}
-QWidget {{ color: {P.fg}; font-size: 10pt; }}
+QWidget {{ color: {P.fg}; font-size: {BODY}pt; }}
 QMainWindow, QStackedWidget, QScrollArea, QScrollArea > QWidget > QWidget {{ background: transparent; }}
 QLabel {{ background: transparent; }}
 QLabel#muted {{ color: {P.muted}; }}
-QLabel#h1 {{ font-size: 17pt; font-weight: 650; }}
-QLabel#hero {{ font-size: 26pt; font-weight: 700; }}
-QLabel#panelTitle {{ font-size: 10.5pt; font-weight: 600; }}
-QLabel#big {{ font-size: 14pt; font-weight: 650; }}
+QLabel#h1 {{ font-size: {PAGE}pt; font-weight: 600; }}
+QLabel#hero {{ font-size: {HERO}pt; font-weight: 700; }}
+QLabel#panelTitle {{ font-size: {BODY}pt; font-weight: 600; }}
+QLabel#big {{ font-size: {TITLE}pt; font-weight: 600; }}
 
 QPushButton {{
-    background: transparent; color: {P.fg}; border: 1px solid {P.line}; border-radius: 4px;
+    background: {P.button}; color: {P.fg}; border: 1px solid transparent; border-radius: 4px;
     padding: 7px 16px; font-weight: 600;
 }}
-QPushButton:hover {{ background: {P.hover}; }}
+QPushButton:hover {{ background: {P.button_hover}; }}
 QPushButton:disabled {{ color: {P.muted}; }}
-QPushButton#primary {{ background: {ACCENT}; color: #ffffff; border: none; }}
+QPushButton#primary {{ background: {ACCENT}; color: #ffffff; }}
 QPushButton#primary:hover {{ background: #3566d6; }}
 QPushButton#primary:disabled {{ background: {P.chip_na_bg}; color: {P.muted}; }}
-QPushButton#link {{ border: none; padding: 4px 6px; color: {P.muted}; font-weight: 500; }}
+QPushButton#link {{ border: none; background: transparent; padding: 4px 6px; color: {P.muted}; font-weight: 500; }}
 QPushButton#link:hover {{ color: {P.fg}; background: transparent; }}
-QPushButton#nav {{ border: none; padding: 4px 4px; color: {P.muted}; font-weight: 500; font-size: 10.5pt; }}
+QPushButton#nav {{ border: none; background: transparent; padding: 4px 4px; color: {P.muted}; font-weight: 500; }}
 QPushButton#nav:hover {{ color: {P.fg}; background: transparent; }}
-QPushButton#arrow {{ border: 1px solid {P.line}; background: {P.card}; border-radius: 4px;
-    padding: 0; min-width: 28px; max-width: 28px; min-height: 28px; max-height: 28px; font-size: 12pt; }}
-QPushButton#arrow:disabled {{ color: {P.line}; }}
-QPushButton#tabOn {{ border: none; border-radius: 0; border-bottom: 2px solid {accent_text()}; padding: 6px 2px;
+QPushButton#arrow {{ background: {P.button}; border-radius: 4px;
+    padding: 0; min-width: 28px; max-width: 28px; min-height: 28px; max-height: 28px; font-size: {SUB}pt; }}
+QPushButton#arrow:disabled {{ color: {P.line}; background: transparent; }}
+QPushButton#tabOn {{ border: none; background: transparent; border-radius: 0; border-bottom: 2px solid {accent_text()}; padding: 6px 2px;
     margin-right: 22px; color: {P.fg}; }}
-QPushButton#tabOff {{ border: none; border-radius: 0; border-bottom: 2px solid transparent; padding: 6px 2px;
+QPushButton#tabOff {{ border: none; background: transparent; border-radius: 0; border-bottom: 2px solid transparent; padding: 6px 2px;
     margin-right: 22px; color: {P.muted}; }}
 QPushButton#tabOff:hover {{ color: {P.fg}; background: transparent; }}
 
-QFrame#panel {{ background: {P.card}; border: 1px solid {P.card_line}; border-radius: 6px; }}
+QFrame#panel {{ background: {P.card}; border: none; border-radius: 6px; }}
 QFrame#panel QLabel {{ background: transparent; }}
 
 QLineEdit, QComboBox, QSpinBox, QPlainTextEdit, QTextBrowser, QListWidget {{
-    background: {P.field}; border: 1px solid {P.line}; border-radius: 4px; padding: 6px 9px;
+    background: {P.field}; border: 1px solid transparent; border-radius: 4px; padding: 6px 9px;
     selection-background-color: {ACCENT}; selection-color: #ffffff; min-height: 18px;
 }}
 QLineEdit:focus, QComboBox:focus, QSpinBox:focus {{ border-color: {accent_text()}; }}
@@ -230,7 +236,7 @@ QLineEdit:disabled, QComboBox:disabled, QSpinBox:disabled {{ color: {P.muted}; }
 QComboBox {{ padding-right: 26px; }}
 QComboBox::drop-down {{ border: none; width: 26px; subcontrol-origin: padding; subcontrol-position: center right; }}
 QComboBox::down-arrow {{ image: url("{chevron}"); width: 12px; height: 12px; }}
-QComboBox QAbstractItemView {{ background: {P.card}; border: 1px solid {P.line}; border-radius: 4px;
+QComboBox QAbstractItemView {{ background: {P.card}; border: 1px solid {P.card_line}; border-radius: 4px;
     padding: 4px; outline: 0; selection-background-color: {P.hover}; selection-color: {P.fg}; }}
 QSpinBox::up-button, QSpinBox::down-button {{ width: 0; border: none; }}
 QGroupBox {{ border: 1px solid {P.line}; border-radius: 4px; margin-top: 14px; padding-top: 10px; }}
@@ -241,25 +247,26 @@ QCheckBox::indicator {{ width: 16px; height: 16px; border-radius: 2px; border: 1
 QCheckBox::indicator:checked {{ background: {ACCENT}; border-color: {ACCENT}; image: url("{check}"); }}
 QDialog#sheet {{ background: {P.bg}; border: 1px solid {P.card_line}; border-radius: 8px; }}
 QDialog#sheet[native="true"] {{ border: none; border-radius: 0; }}
-QPlainTextEdit#runLog {{ background: {P.field}; border: 1px solid {P.line}; border-radius: 4px; color: {P.muted}; font-size: 9pt; padding: 6px; }}
-QPushButton#sheetClose {{ border: none; border-radius: 4px; padding: 0; color: {P.muted}; font-size: 11pt;
+QPlainTextEdit#runLog {{ background: {P.field}; border: none; border-radius: 4px; color: {P.muted}; font-size: {SMALL}pt; padding: 6px; }}
+QPushButton#sheetClose {{ border: none; background: transparent; border-radius: 4px; padding: 0; color: {P.muted}; font-size: {SUB}pt;
     font-weight: 500; }}
 QPushButton#sheetClose:hover {{ background: {P.hover}; color: {P.fg}; }}
-QLabel#sheetTitle {{ font-size: 15pt; font-weight: 650; }}
-QPushButton#seg {{ border: 1px solid {P.line}; border-radius: 3px; padding: 4px 14px; color: {P.muted};
-    background: {P.card}; font-weight: 500; }}
-QPushButton#seg:checked {{ border-color: {accent_text()}; color: {P.fg}; background: {accent_tint()}; font-weight: 600; }}
-QPushButton#danger {{ background: {BAD}; color: #ffffff; border: none; }}
-QPushButton#dangerLink {{ border: none; color: {BAD}; padding: 7px 4px; font-weight: 500; }}
+QLabel#sheetTitle {{ font-size: {TITLE}pt; font-weight: 600; }}
+QPushButton#seg {{ border: none; border-radius: 3px; padding: 5px 15px; color: {P.muted};
+    background: {P.button}; font-weight: 500; }}
+QPushButton#seg:hover {{ color: {P.fg}; }}
+QPushButton#seg:checked {{ color: {"#ffffff" if P.dark else ACCENT_DEEP}; background: {accent_tint()}; font-weight: 600; }}
+QPushButton#danger {{ background: {BAD}; color: #ffffff; }}
+QPushButton#dangerLink {{ border: none; background: transparent; color: {BAD}; padding: 7px 4px; font-weight: 500; }}
 QPushButton#dangerLink:hover {{ background: transparent; text-decoration: underline; }}
-QPushButton#rowLink {{ border: none; padding: 2px 6px; color: {P.muted}; font-weight: 500; }}
+QPushButton#rowLink {{ border: none; background: transparent; padding: 2px 6px; color: {P.muted}; font-weight: 500; }}
 QPushButton#rowLink:hover {{ color: {accent_text()}; background: transparent; }}
 QLabel#amberNote {{ color: {"#f2b552" if P.dark else "#93580a"}; font-weight: 600; }}
 QPushButton#rowButton {{ padding: 4px 16px; font-weight: 600; }}
 QLabel#info {{ border: 1px solid {P.muted}; border-radius: 8px; color: {P.muted}; font-size: 8pt;
     font-weight: 700; font-family: Georgia, serif; font-style: italic; background: transparent; }}
 QLabel#info:hover {{ border-color: {accent_text()}; color: {accent_text()}; }}
-QFrame#safety {{ background: {P.safety_bg}; border: 1px solid {P.safety_line}; border-radius: 4px; }}
+QFrame#safety {{ background: {P.safety_bg}; border: none; border-radius: 4px; }}
 QFrame#safety QLabel {{ background: transparent; }}
 QLabel#safetyTitle {{ color: {P.safety_fg}; font-weight: 700; }}
 QLabel#safetyText {{ color: {P.safety_fg}; }}
@@ -268,7 +275,7 @@ QTableWidget {{ border: none; background: transparent; gridline-color: transpare
 QTableWidget::item {{ padding: 9px 8px; border-top: 1px solid {P.line}; }}
 QTableWidget::item:selected {{ background: {P.hover}; color: {P.fg}; }}
 QHeaderView {{ background: transparent; }}
-QHeaderView::section {{ background: transparent; color: {P.muted}; border: none; padding: 6px 8px; font-size: 9pt; }}
+QHeaderView::section {{ background: transparent; color: {P.muted}; border: none; padding: 6px 8px; font-size: {SMALL}pt; }}
 
 QProgressBar {{ background: {P.chip_na_bg}; border: none; border-radius: 2px; max-height: 4px; }}
 QProgressBar::chunk {{ background: {ACCENT}; border-radius: 2px; }}
@@ -349,7 +356,7 @@ def chip_colors(state_value: str) -> tuple[str, str]:
 
 def chip_html(text: str, state_value: str) -> str:
     bg, fg = chip_colors(state_value)
-    return (f"<span style='background:{bg}; color:{fg}; font-weight:600; font-size:9pt;'>"
+    return (f"<span style='background:{bg}; color:{fg}; font-weight:600; font-size:{SMALL}pt;'>"
             f"&nbsp;&nbsp;{text}&nbsp;&nbsp;</span>")
 
 

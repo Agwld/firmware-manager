@@ -366,7 +366,7 @@ def notify(parent, title: str, text: str, kind: str = "info") -> None:
     body.setWordWrap(True)
     body.setTextFormat(Qt.RichText if "<" in text else Qt.PlainText)
     if colour:
-        dot = QLabel(f"<span style='color:{colour}; font-size:14pt'>●</span>")
+        dot = QLabel(f"<span style='color:{colour}; font-size:{theme.TITLE}pt'>●</span>")
         row = QWidget()
         h = QHBoxLayout(row)
         h.setContentsMargins(0, 0, 0, 0)

@@ -280,9 +280,7 @@ class Card(QWidget):
         r = QRectF(0, 0, CARD_W, CARD_H).adjusted(0.5, 0.5, -0.5, -0.5)
         path = QPainterPath()
         path.addRoundedRect(r, 6, 6)
-        p.fillPath(path, _mix(P.card, P.hover, self.hv))
-        p.setPen(QPen(_mix(P.card_line, theme.accent_text(), self.hv), 1))
-        p.drawPath(path)
+        p.fillPath(path, _mix(P.card, P.button if P.dark else "#ffffff", self.hv))   # lifts on hover, no outline
         return r
 
 
@@ -334,20 +332,20 @@ class BoardCard(Card):
 
         x, w = r.x() + 18, r.width() - 36
         f = QFont(p.font())
-        f.setPointSizeF(12.5)
+        f.setPointSizeF(theme.SUB)
         f.setWeight(QFont.DemiBold)
         p.setFont(f)
         p.setPen(QColor(P.fg))
         p.drawText(QRectF(x, 168, w, 24), Qt.AlignLeft | Qt.AlignVCenter,
                    p.fontMetrics().elidedText(self.board.name, Qt.ElideRight, int(w)))
-        f.setPointSizeF(9.5)
+        f.setPointSizeF(theme.SMALL)
         f.setWeight(QFont.Normal)
         p.setFont(f)
         p.setPen(QColor(P.muted))
         p.drawText(QRectF(x, 192, w, 18), Qt.AlignLeft | Qt.AlignVCenter,
                    p.fontMetrics().elidedText(self.board.description, Qt.ElideRight, int(w)))
 
-        f.setPointSizeF(10.5)
+        f.setPointSizeF(theme.BODY)
         f.setWeight(QFont.Medium)
         p.setFont(f)
         p.setPen(QColor(P.fg))
@@ -356,7 +354,7 @@ class BoardCard(Card):
             version = version[len("local:"):].replace("+modified", "").replace("unknown", "—")
         text, key = getattr(self, "_chip", None) or self.chip()
         cf = QFont(f)
-        cf.setPointSizeF(9)
+        cf.setPointSizeF(theme.SMALL)
         cf.setWeight(QFont.DemiBold)
         p.setFont(cf)
         cw = p.fontMetrics().horizontalAdvance(text) + 20
@@ -392,21 +390,21 @@ class AddCard(Card):
         P = theme.P
         p = self._painter()
         r = QRectF(0, 0, CARD_W, CARD_H).adjusted(1, 1, -1, -1)
-        pen = QPen(_mix(P.line, theme.accent_text(), self.hv), 1.5, Qt.DashLine)
-        pen.setDashPattern([4, 3])
-        p.setPen(pen)
-        p.setBrush(Qt.NoBrush)
+        p.setPen(Qt.NoPen)   # no dashed outline: a faint fill that firms up on hover
+        bg = _mix(P.card, P.button if P.dark else "#ffffff", self.hv)
+        bg.setAlphaF(0.45 + 0.55 * self.hv)
+        p.setBrush(bg)
         p.drawRoundedRect(r, 6, 6)
         c = r.center()
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(P.toggle_on if P.dark else P.card))
         p.drawEllipse(QRectF(c.x() - 22, c.y() - 40, 44, 44))
         f = QFont(p.font())
-        f.setPointSizeF(16)
+        f.setPointSizeF(theme.PAGE)
         p.setFont(f)
         p.setPen(QColor(P.fg))
         p.drawText(QRectF(c.x() - 22, c.y() - 40, 44, 44), Qt.AlignCenter, "+")
-        f.setPointSizeF(10)
+        f.setPointSizeF(theme.BODY)
         p.setFont(f)
         p.setPen(_mix(P.muted, P.fg, self.hv))
         p.drawText(QRectF(r.x(), c.y() + 12, r.width(), 22), Qt.AlignCenter, "Add board")
@@ -942,9 +940,10 @@ class HomePage(QWidget):
     def _apply_text_scale(self) -> None:
         k = self._k = self._pending_k
         self.setStyleSheet(
-            f"QWidget {{ font-size: {10 * k:.1f}pt; }} QLabel#h1 {{ font-size: {17 * k:.1f}pt; }}"
-            f" QLabel#panelTitle {{ font-size: {10.5 * k:.1f}pt; }} QLabel#big {{ font-size: {14 * k:.1f}pt; }}"
-            f" QPushButton#link {{ font-size: {10 * k:.1f}pt; }}")
+            f"QWidget {{ font-size: {theme.BODY * k:.1f}pt; }} QLabel#h1 {{ font-size: {theme.PAGE * k:.1f}pt; }}"
+            f" QLabel#panelTitle {{ font-size: {theme.BODY * k:.1f}pt; }}"
+            f" QLabel#big {{ font-size: {theme.TITLE * k:.1f}pt; }}"
+            f" QPushButton#link {{ font-size: {theme.BODY * k:.1f}pt; }}")
 
     def restyle(self) -> None:
         for c in self.rail.cards:

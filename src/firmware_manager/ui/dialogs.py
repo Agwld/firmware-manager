@@ -163,7 +163,7 @@ class SettingsDialog(Sheet):
         who = QVBoxLayout()
         who.setSpacing(1)
         self.account_lbl = QLabel()
-        self.account_lbl.setStyleSheet("font-weight:600; font-size:11pt;")
+        self.account_lbl.setStyleSheet(f"font-weight:600; font-size:{theme.SUB}pt;")
         self.account_sub = QLabel()
         self.account_sub.setObjectName("muted")
         who.addWidget(self.account_lbl)
@@ -358,7 +358,7 @@ class GitHubMark(QWidget):
             p.setBrush(QColor(theme.ACCENT))
             p.drawEllipse(r)
             f = p.font()
-            f.setPointSizeF(13)
+            f.setPointSizeF(theme.SUB)
             f.setBold(True)
             p.setFont(f)
             p.setPen(QColor("#ffffff"))
@@ -381,7 +381,7 @@ class SignInSheet(Sheet):
         self.code = QLabel("…")
         self.code.setAlignment(Qt.AlignCenter)
         self.code.setTextInteractionFlags(Qt.TextSelectableByMouse)
-        self.code.setStyleSheet("font-size: 22pt; font-weight: 700; letter-spacing: 2px;")
+        self.code.setStyleSheet(f"font-size: {theme.HERO}pt; font-weight: 700; letter-spacing: 2px;")
         self.code.setMinimumHeight(56)
         box.full(self.code)
         self.status = QLabel("Getting a code from GitHub…")
@@ -723,8 +723,8 @@ class SuitesDialog(Sheet):
             v.setContentsMargins(0, 8 if i else 0, 0, 0)
             v.setSpacing(2)
             chip = (f"&nbsp;&nbsp;<span style='background:{P.chip_ok_bg}; color:{P.chip_ok_fg}; "
-                    f"font-size:8.5pt; font-weight:600'>&nbsp;On the car&nbsp;</span>") if not changes else ""
-            name = QLabel(f"<span style='font-weight:600; font-size:11pt'>{s.name}</span>{chip}")
+                    f"font-size:{theme.SMALL}pt; font-weight:600'>&nbsp;On the car&nbsp;</span>") if not changes else ""
+            name = QLabel(f"<span style='font-weight:600; font-size:{theme.SUB}pt'>{s.name}</span>{chip}")
             v.addWidget(name)
             n = len(s.boards())
             meta = QLabel(f"{n} board{'s' if n != 1 else ''}  ·  made {_made(s.created)}")

@@ -245,7 +245,7 @@ class ModeSwitch(QWidget):
         p.setBrush(QColor(P.toggle_on))
         p.drawRoundedRect(on, 3, 3)
         f = p.font()
-        f.setPointSizeF(8.5)
+        f.setPointSizeF(theme.SMALL)
         p.setFont(f)
         for i, (label, m) in enumerate((("Light", "light"), ("Dark", "dark"))):
             p.setPen(QColor(P.fg if self.mode == m else P.muted))
@@ -316,12 +316,12 @@ class Header(CarbonBar):
         lay.addWidget(self.logo)
         lay.addSpacing(12)
         brand = QLabel("SUFST")
-        brand.setStyleSheet("font-size:12pt; font-weight:800; letter-spacing:0.5px;")
+        brand.setStyleSheet(f"font-size:{theme.SUB}pt; font-weight:700; letter-spacing:0.5px;")
         lay.addWidget(brand)
         lay.addSpacing(10)
         sub = QLabel("Firmware")
         sub.setObjectName("muted")
-        sub.setStyleSheet("font-size:12pt; font-weight:500;")
+        sub.setStyleSheet(f"font-size:{theme.SUB}pt; font-weight:500;")
         lay.addWidget(sub)
         lay.addStretch()
         self.buttons: dict[str, QPushButton] = {}
@@ -381,7 +381,7 @@ class Footer(CarbonBar):
 
     def restyle(self) -> None:
         for w in (self.link, self.bus, self.sync, self.target):
-            w.setStyleSheet(f"color:{theme.P.muted}; font-size:9.5pt;")
+            w.setStyleSheet(f"color:{theme.P.muted}; font-size:{theme.SMALL}pt;")
         self.update()
 
     def set_link(self, name: str, detail: str, ok: bool | None = None) -> None:
