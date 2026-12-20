@@ -79,8 +79,11 @@ def send(payload: bytes, timeout_ms: int = 1500) -> bool:
     if not sock.waitForConnected(timeout_ms):
         return False
     sock.write(payload)
-    ok = sock.waitForBytesWritten(timeout_ms)
+    sock.flush()
+    ok = sock.bytesToWrite() == 0 or sock.waitForBytesWritten(timeout_ms)
     sock.disconnectFromServer()
+    if sock.state() != QLocalSocket.UnconnectedState:
+        sock.waitForDisconnected(timeout_ms)
     return ok
 
 

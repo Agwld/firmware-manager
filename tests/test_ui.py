@@ -685,8 +685,14 @@ def test_program_from_the_ide(window, qtbot, tmp_path, monkeypatch, srec):
     seen = []
     monkeypatch.setattr(window.page, "_flash_local", lambda path=None: seen.append(path))
     server = handoff.serve(window, window.handle_request)
-    assert handoff.send(handoff.request(True, None, str(repo), None))
-    qtbot.waitUntil(lambda: bool(seen), timeout=3000)
+    # a second launch is another process (on Windows the pipe needs this one's event loop running)
+    import sys
+    code = ("import sys; from PySide6.QtCore import QCoreApplication; app = QCoreApplication([]);"
+            "from firmware_manager import handoff; handoff.SERVER = sys.argv[1];"
+            "sys.exit(0 if handoff.send(handoff.request(True, None, sys.argv[2], None)) else 3)")
+    proc = subprocess.Popen([sys.executable, "-c", code, handoff.SERVER, str(repo)])
+    qtbot.waitUntil(lambda: proc.poll() is not None and bool(seen), timeout=15000)
+    assert proc.returncode == 0
     assert seen == [fw] and window.page.board_id == "vcu"
     assert st.settings.workspaces["vcu"] == str(t.workspace)
     server.close()
