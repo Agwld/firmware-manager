@@ -14,14 +14,17 @@ plugging in an ST-Link.
   Each card shows the board's picture, a live dot (answering on the bus or not), the version on
   the board and a status: *Latest*, *N newer builds*, *Local build*, *Unrecorded version*, *Last
   programming failed* or *No record*. Underneath: what the team programmed recently, and the **car
-  state** (matches a saved package, or what changed since the last one was loaded).
+  state** (matches a saved package, or what changed since the last one was loaded). Right-click
+  the car state to copy what every board runs, for a test log or the team chat.
 - **Board page.** Every GitHub build of the board's repo (one per commit, from CI) and every tagged
   release, newest first, with a branch filter. Commits that failed to build or failed checks are
   marked and can't be tagged. Program any build, or your own local build. Right-click a version to
   see what changed since the build on the car, or open it on GitHub.
 - **Program your build.** With the board's repo cloned through *Open code*, the board page offers
   the newest build in the repo's build folder, and looks again whenever you come back to the app.
-  From VS Code, `SUFST-FirmwareManager --program` does the same (see below).
+  From VS Code, `SUFST-FirmwareManager --program` does the same (see below). Any build file can
+  also be dropped on a board card or a board's page, or picked with Ctrl+O; a file that looks like
+  another board's build (its repo, or a GitHub build of that board) gets a note before programming.
 - **Programming** happens in the confirm dialog: the safety box turns into progress and a log in
   place. A failed run can be tried again right there; the laptop is kept awake meanwhile.
 - **Programming history.** Every attempt is recorded (version, file SHA-256, who, which PC, how,
