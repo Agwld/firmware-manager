@@ -653,3 +653,35 @@ def test_branch_filter_compare_link_and_program_again(window, qtbot, monkeypatch
     monkeypatch.setattr(page, "_program", lambda what, rel, make, **k: seen.update(what=what, rel=rel))
     page._program_again(rec)
     assert seen == {"what": "aaaaaaa", "rel": main}
+
+
+def test_program_from_the_ide(window, qtbot, tmp_path, monkeypatch, srec):
+    """`--program` in a board's repo opens the program dialog for its newest build, in the
+    running app, and remembers the repo as the board's workspace."""
+    import subprocess
+
+    from firmware_manager import handoff
+
+    repo = tmp_path / "vcu-clone"
+    (repo / "build" / "release").mkdir(parents=True)
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    subprocess.run(["git", "-C", str(repo), "remote", "add", "origin", "git@github.com:sufst/VCU.git"], check=True)
+    fw = repo / "build" / "release" / "VCU.srec"
+    fw.write_text(srec().read_text())
+    (repo / "src").mkdir()
+
+    st = window.state
+    t = handoff.resolve(st.boards, None, str(repo / "src"))
+    assert t.board_id == "vcu" and t.file == fw and t.workspace.resolve() == repo.resolve()
+    assert handoff.resolve(st.boards, "dash", str(tmp_path)).board_id == "dash"
+    assert "isn't in a git repo" in handoff.resolve(st.boards, None, str(tmp_path))
+
+    monkeypatch.setattr(handoff, "SERVER", handoff.SERVER + "-test")
+    seen = []
+    monkeypatch.setattr(window.page, "_flash_local", lambda path=None: seen.append(path))
+    server = handoff.serve(window, window.handle_request)
+    assert handoff.send(handoff.request(True, None, str(repo), None))
+    qtbot.waitUntil(lambda: bool(seen), timeout=3000)
+    assert seen == [fw] and window.page.board_id == "vcu"
+    assert st.settings.workspaces["vcu"] == str(t.workspace)
+    server.close()

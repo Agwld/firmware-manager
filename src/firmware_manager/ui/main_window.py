@@ -163,6 +163,36 @@ class MainWindow(QMainWindow):
         self.page.show_board(board_id)
         self.stack.setCurrentWidget(self.page)
 
+    def bring_to_front(self) -> None:
+        if self.isMinimized():
+            self.showNormal()
+        self.raise_()
+        self.activateWindow()
+
+    def handle_request(self, req: dict) -> None:
+        """A later launch: come to the front, and for --program open the program dialog for the
+        newest build of the board whose repo the command ran in (see handoff.py)."""
+        from .. import handoff
+
+        self.bring_to_front()
+        if not req.get("program"):
+            return
+        if self.page.busy() or QApplication.activeModalWidget() is not None:
+            notify(self, "Busy", "Finish what's open in the app first, then try again.")
+            return
+        t = handoff.resolve(self.state.boards, req.get("target"), req.get("cwd") or ".", req.get("file"))
+        if isinstance(t, str):
+            notify(self, "Can't tell which board", t)
+            return
+        if t.workspace and not self.state.settings.workspaces.get(t.board_id):
+            self.state.settings.workspaces[t.board_id] = str(t.workspace)   # "Program your build" from now on
+            self.state.settings.save()
+        self.open_board(t.board_id)
+        if t.file is None:
+            notify(self, "Nothing built yet", f"There's no build in {t.workspace}. Build it, then try again.")
+            return
+        self.page._flash_local(t.file)
+
     def open_libraries(self) -> None:
         if self.page.busy():
             return

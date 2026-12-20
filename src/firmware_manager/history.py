@@ -111,9 +111,18 @@ class History:
         with self.lock:
             self.db.executescript(SCHEMA)
             cols = {r[1] for r in self.db.execute("PRAGMA table_info(flashes)")}
+            if "uid" not in cols:   # databases from the first version, before team sync
+                self.db.execute("ALTER TABLE flashes ADD COLUMN uid TEXT NOT NULL DEFAULT ''")
+                for (rid, fin) in self.db.execute("SELECT id, finished_at FROM flashes").fetchall():
+                    stamp = "".join(c for c in fin[:19] if c.isdigit())
+                    self.db.execute("UPDATE flashes SET uid=? WHERE id=?",
+                                    (f"{stamp[:8]}T{stamp[8:14]}-{uuid.uuid4().hex[:10]}", rid))
+                self.db.execute("CREATE UNIQUE INDEX IF NOT EXISTS flashes_uid ON flashes(uid)")
+            if "synced" not in cols:   # old records upload on the next sync, like new ones
+                self.db.execute("ALTER TABLE flashes ADD COLUMN synced INTEGER NOT NULL DEFAULT 0")
             if "build" not in cols:  # databases from before local-build tracking
                 self.db.execute("ALTER TABLE flashes ADD COLUMN build TEXT NOT NULL DEFAULT ''")
-                self.db.commit()
+            self.db.commit()
 
     def close(self) -> None:
         self.db.close()
