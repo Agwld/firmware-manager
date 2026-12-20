@@ -371,6 +371,32 @@ def merge_builds(releases: list[Release], builds: list[Release]) -> list[Release
     return out
 
 
+def releases_to_json(releases: list[Release]) -> str:
+    """The versions list as JSON, so it can be shown again with no internet (at the track)."""
+    import json
+    from dataclasses import asdict
+
+    def enc(r: Release) -> dict:
+        d = asdict(r)
+        for k in ("published_at", "built_at"):
+            d[k] = d[k].isoformat() if d[k] else None
+        return d
+    return json.dumps([enc(r) for r in releases])
+
+
+def releases_from_json(text: str) -> list[Release]:
+    import json
+
+    out = []
+    for d in json.loads(text):
+        d = {k: v for k, v in d.items() if k in Release.__dataclass_fields__}
+        d["assets"] = [Asset(**a) for a in d.get("assets", [])]
+        for k in ("published_at", "built_at"):
+            d[k] = datetime.fromisoformat(d[k]) if d.get(k) else None
+        out.append(Release(**d))
+    return out
+
+
 def extract_srec(zip_path: Path) -> Path:
     with zipfile.ZipFile(zip_path) as z:
         names = [n for n in z.namelist() if n.lower().endswith((".srec", ".s19", ".s37", ".hex", ".elf"))]

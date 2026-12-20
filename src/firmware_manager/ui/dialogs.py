@@ -676,7 +676,11 @@ class SuiteEditor(Sheet):
 
     def _save(self) -> None:
         self.suite.name = self.name.text().strip()
+        old = dict(self.suite.versions)
         self.suite.versions = {bid: c.currentData() for bid, c in self.combos.items()}
+        # a board whose build changed needs its file kept again
+        self.suite.images = {bid: h for bid, h in self.suite.images.items()
+                             if old.get(bid) == self.suite.versions.get(bid)}
         self.suite.labels = {bid: c.currentText() for bid, c in self.combos.items()
                              if self.suite.versions[bid].startswith(IMAGE)}
         self.accept()
@@ -759,6 +763,7 @@ class SuitesDialog(Sheet):
         if dlg.exec():
             self.state.suites.upsert(dlg.suite)
             self.state.suites_edited(f"Save {terms.set_} {dlg.suite.name}")
+            self.state.keep_package(dlg.suite)
             self._fill()
 
     def _new(self) -> None:

@@ -406,6 +406,9 @@ class BoardPage(QWidget):
 
         if b.id in self.state.loading:
             self.empty_lbl.setText("Checking GitHub…")
+        elif b.id in self.state.release_errors and b.id in self.state.releases_saved:
+            self.empty_lbl.setText("Can't reach GitHub. Showing the builds from "
+                                   + when(self.state.releases_saved[b.id]) + ".")
         elif b.id in self.state.release_errors:
             self.empty_lbl.setText("Couldn't load versions: " + self.state.release_errors[b.id])
         elif not releases:

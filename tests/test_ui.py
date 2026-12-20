@@ -545,3 +545,43 @@ def test_failed_builds_show_and_only_passing_builds_can_be_tagged(window):
         assert page.flash_btn.isEnabled() is can_program
     st.history.record("vcu", "aaaaaaa", "VCU.srec", "x", "can", "simulated", True)
     assert st.newer_builds("vcu") == 1   # the failed build doesn't count
+
+
+def test_package_keeps_its_files_so_it_loads_after_github_drops_the_build(window, qtbot, srec, monkeypatch):
+    """GitHub deletes CI build files after 90 days and only lists recent builds: a package keeps
+    each build's exact file, so it still loads (and still reads as that build)."""
+    from firmware_manager.image import hash_file
+    from firmware_manager.ui.batch import BatchFlashDialog
+
+    st = window.state
+    fw = srec()
+    monkeypatch.setattr("firmware_manager.github.GitHubClient.download", lambda *a, **k: fw)
+    suite = st.suites.upsert(Suite(id="", name="Launch control", versions={"vcu": "v1.0.0"}))
+    st.keep_package(suite)
+    qtbot.waitUntil(lambda: bool(st.suites.get(suite.id).images), timeout=5000)
+    assert st.suites.get(suite.id).images == {"vcu": hash_file(fw)}
+    assert st._kept(hash_file(fw)) is not None   # a copy on this PC for the track
+
+    st.releases["vcu"] = []   # GitHub has forgotten the build
+    dlg = BatchFlashDialog(st, st.suites.get(suite.id), window)
+    assert len(dlg.queue) == 1, dlg.status["vcu"].text()
+    dlg._start()
+    qtbot.waitUntil(lambda: not dlg.busy(), timeout=20000)
+    assert dlg.results["vcu"] == "ok", dlg.results
+    assert st.version_on_car("vcu") == "v1.0.0"   # recorded under its name, not as a local file
+
+
+def test_versions_list_is_kept_for_offline_use(window, qtbot):
+    from firmware_manager.history import History as H
+    from firmware_manager.ui.state import AppState
+
+    st = window.state
+    st._on_releases("vcu", st.releases["vcu"])
+    again = AppState(settings=Settings(backend="simulated", state_repo=""), history=H(st.history.path),
+                     suites=st.suites, boards=st.boards, libraries=st.libraries)
+    assert [r.tag for r in again.releases["vcu"]] == ["v1.0.0"]
+    assert again.releases["vcu"][0].assets[0].name == "VCU.srec"
+    st._on_releases_failed("vcu", "Connection refused")
+    window.open_board("vcu")
+    assert window.page.empty_lbl.text().startswith("Can't reach GitHub. Showing the builds from")
+    assert window.page.table.rowCount() == 1

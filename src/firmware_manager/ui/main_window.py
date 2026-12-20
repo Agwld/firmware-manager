@@ -199,6 +199,7 @@ class MainWindow(QMainWindow):
         if dlg.exec():
             self.state.suites.upsert(dlg.suite)
             self.state.suites_edited(f"Save {terms.set_} {dlg.suite.name}")
+            self.state.keep_package(dlg.suite)
 
     def open_settings(self) -> None:
         if self.page.busy():

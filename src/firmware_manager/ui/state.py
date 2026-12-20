@@ -15,7 +15,7 @@ from ..history import History
 from ..libraries import LibraryStore
 from ..sharedstate import BOARDS_PATH, LIBRARIES_PATH, SUITES_PATH, ConflictError, StateRepo, SyncResult
 from ..status import BoardStatus, compute_status
-from ..suites import SuiteStore
+from ..suites import IMAGE, SuiteStore
 from . import terms
 from .workers import CallJob, ReleasesJob
 
@@ -46,6 +46,8 @@ class AppState(QObject):
         self.boards: list[Board] = boards if boards is not None else load_boards()
         self.releases: dict[str, list[Release] | None] = {}
         self.release_errors: dict[str, str] = {}
+        self.releases_saved: dict[str, datetime] = {}   # board_id -> when its list was last fetched
+        self._load_cached_releases()
         self.loading: set[str] = set()
         self.pool = QThreadPool.globalInstance()
         self._jobs: set = set()  # keep python wrappers alive while running
@@ -156,6 +158,7 @@ class AppState(QObject):
                 self.suites.loads(res.suites_text)
                 self.suites.save()
                 self.suites_changed.emit()
+                self.keep_offline()   # someone's new package: have its files for the track
             except (ValueError, TypeError) as exc:
                 self.message.emit(f"Shared suites.json is invalid, kept local copy: {exc}")
         if res.libraries_text is not None:
@@ -260,16 +263,141 @@ class AppState(QObject):
         self.loading.discard(board_id)
         self.releases[board_id] = releases
         self.release_errors.pop(board_id, None)
+        self.releases_saved[board_id] = datetime.now()   # when the list was last fetched
+        self._save_cached_releases(board_id, releases)
         self._reap()
         self.releases_changed.emit(board_id)
+        self.keep_offline()
 
     def _on_releases_failed(self, board_id: str, msg: str) -> None:
         self.loading.discard(board_id)
         self.release_errors[board_id] = msg
         self.releases.setdefault(board_id, None)
         self._reap()
-        self.message.emit(msg)
+        if board_id not in self.releases_saved:   # with a saved list the page says it's offline
+            self.message.emit(msg)
         self.releases_changed.emit(board_id)
+
+    # offline -------------------------------------------------------------------
+    @staticmethod
+    def _releases_dir() -> Path:
+        from ..github import cache_dir
+
+        return cache_dir() / "releases"
+
+    def _save_cached_releases(self, board_id: str, releases: list) -> None:
+        from ..github import releases_to_json
+
+        try:
+            d = self._releases_dir()
+            d.mkdir(parents=True, exist_ok=True)
+            (d / f"{board_id}.json").write_text(releases_to_json(releases), encoding="utf-8")
+        except (OSError, TypeError, ValueError):
+            pass
+
+    def _load_cached_releases(self) -> None:
+        """Show the versions lists from last time until GitHub answers, or with no internet."""
+        from ..github import releases_from_json
+
+        for b in self.boards:
+            f = self._releases_dir() / f"{b.id}.json"
+            try:
+                self.releases[b.id] = releases_from_json(f.read_text(encoding="utf-8"))
+                self.releases_saved[b.id] = datetime.fromtimestamp(f.stat().st_mtime)
+            except (OSError, ValueError, TypeError, KeyError):
+                continue
+
+    def offline_files(self) -> list[tuple]:
+        """What to have on this PC for the track: each package's files and what's on the car.
+        (board, release or None, image hash or None)."""
+        out, seen = [], set()
+        for suite in self.suites.suites:
+            for bid in suite.boards():
+                b = self.board(bid)
+                entry = suite.wanted(bid)
+                if not b or (bid, entry) in seen:
+                    continue
+                seen.add((bid, entry))
+                if entry.startswith(IMAGE):
+                    out.append((b, None, entry[len(IMAGE):]))
+                    continue
+                rel = self.find_release(bid, entry)
+                if rel is not None and rel.pick_asset(b.asset):
+                    out.append((b, rel, suite.images.get(bid)))
+                elif suite.images.get(bid):
+                    out.append((b, None, suite.images[bid]))
+        return out
+
+    def keep_package(self, suite) -> None:
+        """Keep the exact file of every GitHub build in a package, by its image hash: on this PC
+        and in the shared repo. GitHub deletes CI build files after 90 days and only lists recent
+        builds, so without this an older package would stop loading."""
+        todo = []
+        for bid in suite.boards():
+            b, entry = self.board(bid), suite.wanted(bid)
+            if not b or entry.startswith(IMAGE) or suite.images.get(bid):
+                continue
+            rel = self.find_release(bid, entry)
+            asset = rel.pick_asset(b.asset) if rel else None
+            if asset is not None:
+                todo.append((b, rel, asset))
+        if not todo:
+            return
+        token, suite_id = self.settings.github_token, suite.id
+
+        def work():
+            from ..github import GitHubClient
+            from ..image import hash_file
+
+            gh, kept = GitHubClient(token), {}
+            for b, rel, asset in todo:
+                try:
+                    path = gh.download(b.repo, rel, asset)
+                    kept[b.id] = (hash_file(path), path)
+                except Exception:   # offline: the next save or load tries again
+                    continue
+            return kept
+
+        def done(kept: dict):
+            s = self.suites.get(suite_id)
+            if s is None or not kept:
+                return
+            for bid, (digest, path) in kept.items():
+                self.save_binary(digest, path)
+                s.images[bid] = digest
+            self.suites_edited(f"Keep the files of {terms.set_} {s.name}")
+
+        self._run(work, done, lambda _e: None)
+
+    def keep_offline(self) -> None:
+        """Download, in the background, every file a package needs, so packages load at the track
+        with no internet. Files already here are skipped (GitHub is only asked for missing ones)."""
+        if getattr(self, "_keeping", False):
+            return
+        todo = self.offline_files()
+        if not todo:
+            return
+        token, self._keeping = self.settings.github_token, True
+
+        def work():
+            from ..github import GitHubClient
+
+            gh, done = GitHubClient(token), 0
+            for b, rel, image in todo:
+                try:
+                    if rel is not None:
+                        gh.download(b.repo, rel, rel.pick_asset(b.asset))
+                    elif image:
+                        self.fetch_binary(image)
+                    done += 1
+                except Exception:   # offline, or not signed in: try again next time
+                    continue
+            return done
+
+        def finished(_r=None):
+            self._keeping = False
+
+        self._run(work, finished, finished)
 
     def _reap(self) -> None:
         if not self.loading:

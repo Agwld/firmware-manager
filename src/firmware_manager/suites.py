@@ -30,6 +30,9 @@ class Suite:
     created: str = field(default_factory=lambda: date.today().isoformat())
     versions: dict[str, str] = field(default_factory=dict)  # board_id -> tag, hash, image:<hash> or IGNORE
     labels: dict[str, str] = field(default_factory=dict)    # board_id -> display name for image: entries
+    images: dict[str, str] = field(default_factory=dict)    # board_id -> image hash of the exact file,
+    # kept in the shared repo under binaries/ so the package still loads once GitHub has deleted
+    # the build (CI files expire after 90 days) or with no internet
 
     def wanted(self, board_id: str) -> str | None:
         v = self.versions.get(board_id)
