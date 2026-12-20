@@ -577,7 +577,7 @@ class BoardDialog(Sheet):
 
     def _set_image(self, name: str) -> None:
         self.image = name
-        self.img_lbl.setText(name or "No picture yet")
+        self.img_lbl.setText(name or "Default picture")
         self.clear_img.setVisible(bool(name))
         preview = Board(id=self.original.id if self.original else "new", name="", repo="", image=name)
         self.thumb.board = preview
@@ -634,7 +634,7 @@ class SuiteEditor(Sheet):
         self.name = top.row("name", "Name", QLineEdit(suite.name))
         self.name.setPlaceholderText("e.g. FSG Endurance")
         self.add(top)
-        vers = Section("Versions", f"Boards set to “Not included” aren't checked against this {terms.set_}.")
+        vers = Section("Versions")
         self.combos: dict[str, QComboBox] = {}
         for b in boards:
             c = QComboBox()
@@ -662,8 +662,7 @@ class SuiteEditor(Sheet):
 
 class SuitesDialog(Sheet):
     def __init__(self, state, parent=None):
-        super().__init__(f"Firmware {terms.sets_}", f"A {terms.set_} is the set of versions the whole car should "
-                         f"run. The home page checks every board against the active one.", parent=parent, width=600)
+        super().__init__(f"Firmware {terms.sets_}", parent=parent, width=600)
         self.state = state
         self.list = Section()
         self.add(self.list)
@@ -766,7 +765,7 @@ class HistoryDialog(Sheet):
     """Every flash on every board, newest first, from this PC and the team."""
 
     def __init__(self, state, parent=None):
-        super().__init__("Flash history", "Every flash on every board, from every PC.", parent=parent, width=900)
+        super().__init__("Flash history", parent=parent, width=900)
         self.state = state
         self.setMinimumSize(940, 600)   # its final size from the start, so nothing resizes as it opens
         names = {b.id: b.name for b in state.boards}

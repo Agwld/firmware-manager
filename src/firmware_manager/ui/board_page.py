@@ -191,14 +191,6 @@ class BoardPage(QWidget):
         hero.addLayout(info, 1)
         outer.addWidget(self.hero_box)
 
-        self.log = QPlainTextEdit()
-        self.log.setReadOnly(True)
-        self.log.setMaximumBlockCount(5000)
-        self.log.setFixedHeight(150)
-        self.log.setStyleSheet("font-family: Consolas, 'Cascadia Mono', monospace; font-size: 9pt;")
-        self.log.hide()
-        outer.addSpacing(10)
-        outer.addWidget(self.log)
         outer.addSpacing(20)
 
         # versions / history --------------------------------------------------
@@ -209,7 +201,9 @@ class BoardPage(QWidget):
         tabs = QHBoxLayout()
         self.tab_versions = QPushButton("Versions")
         self.tab_history = QPushButton("History")
-        for i, b in enumerate((self.tab_versions, self.tab_history)):
+        self.tab_log = QPushButton("Log")   # appears once there's a flash to show; last, so nothing shifts
+        self.tab_log.hide()
+        for i, b in enumerate((self.tab_versions, self.tab_history, self.tab_log)):
             b.setCursor(Qt.PointingHandCursor)
             b.clicked.connect(lambda _c=False, i=i: self._show_tab(i))
             tabs.addWidget(b)
@@ -245,7 +239,8 @@ class BoardPage(QWidget):
         self.pages.addWidget(rel)
 
         self.hist = QTableWidget(0, 6)
-        self.hist.setHorizontalHeaderLabels(["When", "Version", "Result", "Via", "By", "Message"])
+        self.hist.setHorizontalHeaderLabels(["When", "Version", "Result", "Link", "By", "Details"])
+        self.hist.horizontalHeader().setDefaultAlignment(Qt.AlignLeft | Qt.AlignVCenter)
         self.hist.horizontalHeader().setSectionResizeMode(5, QHeaderView.Stretch)
         self.hist.verticalHeader().hide()
         self.hist.setShowGrid(False)
@@ -254,6 +249,12 @@ class BoardPage(QWidget):
         self.hist.setSelectionMode(QAbstractItemView.NoSelection)
         self.hist.cellDoubleClicked.connect(self._show_changes)
         self.pages.addWidget(self.hist)
+        # The flash log is a tab of its own rather than a box that pushes the lists down.
+        self.log = QPlainTextEdit()
+        self.log.setReadOnly(True)
+        self.log.setMaximumBlockCount(5000)
+        self.log.setObjectName("flashLog")
+        self.pages.addWidget(self.log)
         box.addWidget(self.pages, 1)
         outer.addWidget(self.list_box, 1)
         self._show_tab(0)
@@ -265,14 +266,17 @@ class BoardPage(QWidget):
     # ------------------------------------------------------------------ layout
     def _show_tab(self, i: int) -> None:
         self.pages.setCurrentIndex(i)
-        for j, b in enumerate((self.tab_versions, self.tab_history)):
+        if i != 2:
+            self._last_tab = i
+        self.log_btn.setText("Hide log" if i == 2 else "Show log")
+        for j, b in enumerate((self.tab_versions, self.tab_history, self.tab_log)):
             b.setObjectName("tabOn" if i == j else "tabOff")
             b.style().unpolish(b)
             b.style().polish(b)
 
     def _toggle_log(self) -> None:
-        self.log.setVisible(not self.log.isVisible())
-        self.log_btn.setText("Hide log" if self.log.isVisible() else "Show log")
+        self.tab_log.show()
+        self._show_tab(getattr(self, "_last_tab", 0) if self.pages.currentIndex() == 2 else 2)
 
     # ------------------------------------------------------------------ data
     @property
@@ -282,8 +286,9 @@ class BoardPage(QWidget):
     def show_board(self, board_id: str) -> None:
         if self.run is None:
             self.log.clear()
-            self.log.hide()
-            self.log_btn.setText("Show log")
+            self.tab_log.hide()
+            if self.pages.currentIndex() == 2:
+                self._show_tab(0)
             self.progress.setValue(0)
             self.phase_lbl.setText("Idle")
             self.flash_box.hide()
@@ -452,10 +457,11 @@ class BoardPage(QWidget):
         recs = self.state.history.for_board(self.board_id)
         self.hist.setRowCount(len(recs))
         for i, r in enumerate(recs):
+            name, tip, _st = self.state.describe(r)
             vals = [
-                r.finished_at.astimezone().strftime("%d %b %Y  %H:%M"), self.state.describe(r)[0],
+                r.finished_at.astimezone().strftime("%d %b %Y  %H:%M"), name,
                 "Verified" if r.success else "Failed", dict(TRANSPORTS).get(r.transport, r.transport),
-                f"{r.user} on {r.host}", r.message,
+                r.user, r.message,
             ]
             for c, v in enumerate(vals):
                 it = QTableWidgetItem(v)
@@ -463,9 +469,10 @@ class BoardPage(QWidget):
                     it.setForeground(QColor(theme.GOOD if r.success else theme.BAD))
                 elif c != 1:
                     it.setForeground(QColor(theme.P.muted))
+                if c == 4:
+                    it.setToolTip(f"{r.user} on {r.host}")
                 if c == 1:
-                    it.setToolTip((self.state.describe(r)[1] + "\n" if self.state.describe(r)[1] else "")
-                                  + f"SHA-256 {r.sha256}")
+                    it.setToolTip((tip + "\n" if tip else "") + f"SHA-256 {r.sha256}")
                     it.setData(Qt.UserRole, r.uid)
                 self.hist.setItem(i, c, it)
         self.hist.resizeColumnsToContents()
@@ -670,8 +677,8 @@ class BoardPage(QWidget):
         self.phase_lbl.setText("Done" if ok else "Failed")
         if not ok:
             self.progress.setValue(0)
-            self.log.show()
-            self.log_btn.setText("Hide log")
+            self.tab_log.show()
+            self._show_tab(2)
         self._update_buttons()
         self.state.history_changed.emit(board_id)
         self.state.message.emit(msg)

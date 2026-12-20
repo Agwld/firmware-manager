@@ -69,7 +69,7 @@ class BatchFlashDialog(Sheet):
         self.log = QPlainTextEdit()
         self.log.setReadOnly(True)
         self.log.setFixedHeight(130)
-        self.log.setStyleSheet("font-family: Consolas, 'Cascadia Mono', monospace; font-size: 9pt;")
+        self.log.setStyleSheet("font-size: 9pt;")
         self.log.hide()
         self.add(self.log)
 
