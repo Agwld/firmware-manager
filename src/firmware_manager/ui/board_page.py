@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (
 from ..config import EXTERNAL, KNOWN_CAN_DEVICES, LINK_NAMES, TRANSPORTS
 from ..github import BUILD_FAILED, CHECKS_FAILED, CHECKS_RUNNING, CHECKS_TEXT, GitHubClient, Release
 from ..image import ImageError
-from ..localbuild import LocalBuild, inspect, latest_build
+from ..localbuild import LocalBuild, inspect, latest_build, owner_board
 from ..status import latest_release
 from . import theme
 from .home import ago, board_chip, day, paint_board_art, when
@@ -781,6 +781,9 @@ class BoardPage(QWidget):
 
         stale = built is not None and datetime.now().astimezone() - built > timedelta(minutes=30)
         extra = [f"This build is from {when(built)}."] if stale else []
+        other = owner_board(Path(path), build.image, b, self.state.boards, self.state.releases)
+        if other is not None:   # e.g. the dash's build dropped on the VCU
+            extra.insert(0, f"This looks like a {other.name} build, not {b.name}.")
         if rel is None and build.source == "local" and build.commit:   # say what it's built on
             extra.insert(0, f"This is a local build of {build.short}"
                          + (f" on {build.branch}" if build.branch else "")

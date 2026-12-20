@@ -942,3 +942,61 @@ def test_tagging_suggests_the_next_version():
     assert _next_version(rels) == "v2.0.4"
     assert _next_version([R(tag="v1.4", kind="release")]) == "v1.4.1"
     assert _next_version([]) == "v1.0.0"
+
+
+def _drop(window, path, widget):
+    from PySide6.QtCore import QMimeData, QPoint, QPointF, Qt, QUrl
+    from PySide6.QtGui import QDragEnterEvent, QDragMoveEvent, QDropEvent
+
+    md = QMimeData()
+    md.setUrls([QUrl.fromLocalFile(str(path))])
+    pos = widget.mapTo(window, QPoint(widget.width() // 2, widget.height() // 2))
+    enter = QDragEnterEvent(pos, Qt.CopyAction, md, Qt.LeftButton, Qt.NoModifier)
+    window.dragEnterEvent(enter)
+    move = QDragMoveEvent(pos, Qt.CopyAction, md, Qt.LeftButton, Qt.NoModifier)
+    window.dragMoveEvent(move)
+    accepted = move.isAccepted()
+    window.dropEvent(QDropEvent(QPointF(pos), Qt.CopyAction, md, Qt.LeftButton, Qt.NoModifier))
+    return accepted
+
+
+def test_drop_a_build_on_a_board_tile_programs_it(window, srec, tmp_path, monkeypatch):
+    fw = srec()
+    seen = []
+    monkeypatch.setattr(window.page, "_flash_local", lambda path=None: seen.append(path))
+    assert _drop(window, fw, window.home.tiles["dash"])
+    assert window.page.board_id == "dash" and seen == [fw]
+
+    window.go_home()
+    seen.clear()
+    assert not _drop(window, fw, window.home.target)   # not on a board: nothing happens
+    assert seen == [] and window.stack.currentWidget() is window.home
+    txt = tmp_path / "notes.txt"
+    txt.write_text("x")
+    assert not _drop(window, txt, window.home.tiles["vcu"])   # not a firmware file
+    assert seen == []
+
+    window.open_board("vcu")
+    assert _drop(window, fw, window.page)   # on a board's page: that board
+    assert window.page.board_id == "vcu" and seen == [fw]
+
+
+def test_a_build_from_another_boards_repo_gets_a_note(window, srec, tmp_path, monkeypatch):
+    from firmware_manager.localbuild import owner_board
+
+    st = window.state
+    vcu, dash = st.board("vcu"), st.board("dash")
+    fw = srec()
+    monkeypatch.setattr("firmware_manager.handoff.repo_of", lambda folder: (tmp_path, dash.repo))
+    assert owner_board(fw, "abc", vcu, st.boards, st.releases) is dash
+    assert owner_board(fw, "abc", dash, st.boards, st.releases) is None
+    monkeypatch.setattr("firmware_manager.handoff.repo_of", lambda folder: None)
+    assert owner_board(fw, "abc", vcu, st.boards, st.releases) is None   # no repo, no matching build
+
+    monkeypatch.setattr("firmware_manager.handoff.repo_of", lambda folder: (tmp_path, dash.repo))
+    window.open_board("vcu")
+    seen = {}
+    monkeypatch.setattr(window.page, "_program", lambda what, rel, make, ask_note=False, extra=None:
+                        seen.update(extra=extra))
+    window.page._flash_local(fw)
+    assert seen["extra"][0] == f"This looks like a {dash.name} build, not {vcu.name}."

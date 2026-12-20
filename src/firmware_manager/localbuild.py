@@ -147,6 +147,19 @@ def by_image(digest: str, releases) -> object | None:
     return None
 
 
+def owner_board(image: Path, digest: str, board, boards, releases: dict):
+    """Another board this file clearly belongs to, or None: its git repo is that board's repo
+    and not `board`'s, or its image is one of that board's GitHub builds and none of `board`'s."""
+    from .handoff import repo_of
+
+    found = repo_of(Path(image).parent)
+    if found and found[1].lower() != (board.repo or "").lower():
+        return next((b for b in boards if b.id != board.id and (b.repo or "").lower() == found[1].lower()), None)
+    if found or by_image(digest, releases.get(board.id)):
+        return None
+    return next((b for b in boards if b.id != board.id and by_image(digest, releases.get(b.id))), None)
+
+
 def inspect(image: Path, releases=None) -> LocalBuild:
     """Provenance of a file about to be flashed. A file with no repo is matched to a CI build
     by its image hash; with a repo it's a local build (resolved against CI later)."""

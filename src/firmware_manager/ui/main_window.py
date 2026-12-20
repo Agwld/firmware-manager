@@ -2,17 +2,20 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from PySide6.QtCore import QEvent, Qt
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import QApplication, QFileDialog, QMainWindow, QStackedWidget, QVBoxLayout
 
 from ..config import APP_NAME, KNOWN_CAN_DEVICES, TRANSPORTS
+from ..image import FORMATS
 from . import terms, theme
 from .batch import BatchFlashDialog
 from .board_page import BoardPage
 from .chrome import Background, Footer, Header, ResizeGrips, ThemeFade, Toast, WindowEdge
 from .dialogs import BoardDialog, HistoryDialog, SettingsDialog, SuitesDialog
-from .home import HomePage
+from .home import BoardCard, HomePage
 from .libraries import LibrariesPage
 from .sheet import notify
 from .state import AppState
@@ -57,6 +60,8 @@ class MainWindow(QMainWindow):
         self.edge = WindowEdge(central)
         self.edge.setup()
         self.grips = ResizeGrips(self)
+        self.setAcceptDrops(True)   # drop a build file on a board tile, or on a board's page, to program it
+        self._drop_card: BoardCard | None = None
 
         self.home.open_board.connect(self.open_board)
         self.home.add_board.connect(self.add_board)
@@ -234,6 +239,65 @@ class MainWindow(QMainWindow):
             notify(self, "Nothing built yet", f"There's no build in {t.workspace}. Build it, then try again.")
             return
         self.page._flash_local(t.file)
+
+    # ------------------------------------------------------------------ drag and drop
+    @staticmethod
+    def _dropped_file(e) -> Path | None:
+        urls = e.mimeData().urls() if e.mimeData().hasUrls() else []
+        if len(urls) != 1 or not urls[0].isLocalFile():
+            return None
+        path = Path(urls[0].toLocalFile())
+        return path if path.suffix.lower() in FORMATS else None
+
+    def _drop_target(self, pos) -> BoardCard | None:
+        w = self.childAt(pos)
+        while w is not None and not isinstance(w, BoardCard):
+            w = w.parentWidget()
+        return w
+
+    def _highlight(self, card: BoardCard | None) -> None:
+        if card is self._drop_card:
+            return
+        if self._drop_card is not None:
+            self._drop_card._animate(0.0)
+        self._drop_card = card
+        if card is not None:
+            card._animate(1.0)
+
+    def _can_drop_here(self, pos) -> bool:
+        if self.page.busy() or self._batch_running or QApplication.activeModalWidget() is not None:
+            return False
+        if self.stack.currentWidget() is self.page:
+            return True
+        return self.stack.currentWidget() is self.home and self._drop_target(pos) is not None
+
+    def dragEnterEvent(self, e):
+        if self._dropped_file(e) is not None:
+            e.acceptProposedAction()   # keep it: the board under the pointer decides in dragMoveEvent
+
+    def dragMoveEvent(self, e):
+        pos = e.position().toPoint()
+        on_home = self.stack.currentWidget() is self.home
+        self._highlight(self._drop_target(pos) if on_home else None)
+        if self._dropped_file(e) is not None and self._can_drop_here(pos):
+            e.acceptProposedAction()
+        else:
+            e.ignore()
+
+    def dragLeaveEvent(self, e):
+        self._highlight(None)
+
+    def dropEvent(self, e):
+        path, pos = self._dropped_file(e), e.position().toPoint()
+        card = self._drop_target(pos) if self.stack.currentWidget() is self.home else None
+        self._highlight(None)
+        if path is None or not self._can_drop_here(pos):
+            return
+        e.acceptProposedAction()
+        if card is not None:
+            self.open_board(card.board.id)
+        self.bring_to_front()
+        self.page._flash_local(path)
 
     def open_libraries(self) -> None:
         if self.page.busy():
