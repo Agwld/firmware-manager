@@ -36,7 +36,13 @@ class ReleasesJob(QRunnable):
                 builds = []
             self.signals.done.emit(self.board.id, merge_builds(rel, builds))
         except Exception as exc:  # network errors, bad token, ...
-            self.signals.failed.emit(self.board.id, str(exc))
+            import requests
+
+            if isinstance(exc, (requests.ConnectionError, requests.Timeout)):
+                msg = "Can't reach GitHub. Check the internet connection."   # not a page of urllib3
+            else:
+                msg = str(exc)
+            self.signals.failed.emit(self.board.id, msg)
 
 
 class FlashSignals(QObject):
