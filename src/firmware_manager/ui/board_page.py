@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..config import KNOWN_CAN_DEVICES, TRANSPORTS
-from ..github import GitHubClient, Release, version_key
+from ..github import GitHubClient, Release
 from ..image import ImageError
 from ..localbuild import LocalBuild, inspect
 from ..status import latest_release
@@ -481,13 +481,27 @@ class BoardPage(QWidget):
         return {"usb": "USB", "net": f"OTA · {s.net_address}:{s.net_port}"}.get(
             s.transport, f"Serial {s.serial_port}")
 
+    def _older_than_board(self, release: Release) -> bool:
+        """Whether `release` was built before what the board runs, by build order (tags, commit
+        hashes and dates don't compare as version numbers). False when either isn't known."""
+        b = self.board
+        have = self.state.version_on_car(b.id)
+        cur = self.state.find_release(b.id, have) if have else None
+        if cur is None or (cur.commit and cur.commit == release.commit):
+            return False
+        order = self.state.releases.get(b.id) or []   # newest first, by build time
+        try:
+            return order.index(release) > order.index(cur)
+        except ValueError:
+            return False
+
     def _program(self, what: str, release: Release | None, make_run, ask_note: bool = False) -> None:
         """Ask, then program in the same dialog. make_run(note) builds the FlashRun."""
         b = self.board
         cur = self.state.current(b.id)
         warn = ""
-        if cur and release and not cur.tag.startswith("local:") and version_key(release.tag) < version_key(cur.tag):
-            warn = f"This is a downgrade from {cur.tag}."
+        if cur and release and self._older_than_board(release):
+            warn = f"This is an older build than what's on the board ({cur.tag})."
         elif release and release.prerelease:
             warn = "This is a pre-release."
 

@@ -507,3 +507,19 @@ def test_planning_a_package_needs_a_build_for_every_board(window):
     assert dlg.save_btn.isEnabled()
     dlg._save()
     assert "ignore" not in dlg.suite.versions.values()
+
+
+def test_older_build_warning_uses_build_order(window):
+    from dataclasses import replace
+
+    st = window.state
+    base = st.releases["vcu"][0]
+    newer = replace(base, tag="8b36257", kind="build", commit="8b36257" + "0" * 33)
+    tagged = replace(base, tag="v2.1", kind="release", commit="1111111" + "0" * 33)
+    old = replace(base, tag="v2.0", kind="release", commit="2222222" + "0" * 33)
+    st.releases["vcu"] = [tagged, newer, old]   # v2.1 tagged after 8b36257 was built
+    st.history.record("vcu", "8b36257", "VCU.srec", "x", "can", "simulated", True)
+    window.open_board("vcu")
+    page = window.page
+    assert not page._older_than_board(tagged)   # a hash is not "older" than v2.1 by name
+    assert page._older_than_board(old)

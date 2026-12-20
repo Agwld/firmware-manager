@@ -735,6 +735,7 @@ class SuitesDialog(Sheet):
             h.setContentsMargins(0, 8 if i else 0, 0, 0)
             h.addStretch()
             load = _link_button("Load", lambda _c=False, sid=s.id: self._load(sid))
+            load.setObjectName("rowButton")   # the main action: a real button, not a text link
             sp = load.sizePolicy()
             sp.setRetainSizeWhenHidden(True)   # Edit and Delete stay put
             load.setSizePolicy(sp)

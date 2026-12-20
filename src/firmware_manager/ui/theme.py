@@ -254,6 +254,7 @@ QPushButton#dangerLink {{ border: none; color: {BAD}; padding: 7px 4px; font-wei
 QPushButton#dangerLink:hover {{ background: transparent; text-decoration: underline; }}
 QPushButton#rowLink {{ border: none; padding: 2px 6px; color: {P.muted}; font-weight: 500; }}
 QPushButton#rowLink:hover {{ color: {accent_text()}; background: transparent; }}
+QPushButton#rowButton {{ padding: 4px 16px; font-weight: 600; }}
 QLabel#info {{ border: 1px solid {P.muted}; border-radius: 8px; color: {P.muted}; font-size: 8pt;
     font-weight: 700; font-family: Georgia, serif; font-style: italic; background: transparent; }}
 QLabel#info:hover {{ border-color: {accent_text()}; color: {accent_text()}; }}
