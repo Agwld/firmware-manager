@@ -9,7 +9,7 @@ from ..config import APP_NAME, KNOWN_CAN_DEVICES, TRANSPORTS
 from . import terms, theme
 from .batch import BatchFlashDialog
 from .board_page import BoardPage
-from .chrome import Background, Footer, Header, ResizeGrips
+from .chrome import Background, Footer, Header, ResizeGrips, WindowEdge
 from .dialogs import BoardDialog, HistoryDialog, SettingsDialog, SuitesDialog
 from .home import HomePage
 from .libraries import LibrariesPage
@@ -52,6 +52,7 @@ class MainWindow(QMainWindow):
         cl.addWidget(self.stack, 1)
         cl.addWidget(self.footer)
         self.setCentralWidget(central)
+        self.edge = WindowEdge(central)
         self.grips = ResizeGrips(self)
 
         self.home.open_board.connect(self.open_board)
@@ -87,7 +88,7 @@ class MainWindow(QMainWindow):
         if e.type() == QEvent.WindowStateChange:
             self.grips.place()
             self.header.win_buttons["max"].update()
-            self.centralWidget().update()   # the window edge shows only when not maximised
+            self.edge.update()   # the window edge shows only when not maximised
 
     def _bus_changed(self) -> None:
         self.home.refresh_all()

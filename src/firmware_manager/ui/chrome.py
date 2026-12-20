@@ -33,11 +33,6 @@ class Background(QWidget):
                                                  e.rect().y() * self._pm.devicePixelRatio(),
                                                  e.rect().width() * self._pm.devicePixelRatio(),
                                                  e.rect().height() * self._pm.devicePixelRatio()))
-        win = self.window()
-        if self is win.centralWidget() and not (win.isMaximized() or win.isFullScreen()):
-            # windowed: a thin edge so it's clear where the window ends (Windows draws none for us)
-            p.setPen(QPen(theme.qcolor(theme.P.window_edge), 1))
-            p.drawRect(self.rect().adjusted(0, 0, -1, -1))
         p.end()
 
     def _paint_bg(self, p: QPainter) -> None:
@@ -55,6 +50,34 @@ class Background(QWidget):
             c2.setAlpha(0)
             glow.setColorAt(0.7, c2)
             p.fillRect(r, glow)
+
+
+class WindowEdge(QWidget):
+    """A thin edge round the whole window when it isn't maximised, drawn on top of everything
+    (the carbon bars included) so it's clear where the window ends. Clicks go through it."""
+
+    def __init__(self, parent: QWidget):
+        super().__init__(parent)
+        self.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self.setAttribute(Qt.WA_NoSystemBackground)
+        parent.installEventFilter(self)
+        self.setGeometry(parent.rect())
+        self.raise_()
+
+    def eventFilter(self, obj, e):
+        if e.type() in (e.Type.Resize, e.Type.ChildAdded):
+            self.setGeometry(obj.rect())
+            self.raise_()
+        return False
+
+    def paintEvent(self, _e):
+        win = self.window()
+        if win.isMaximized() or win.isFullScreen():
+            return
+        p = QPainter(self)
+        p.setPen(QPen(theme.qcolor(theme.P.window_edge), 1))
+        p.drawRect(self.rect().adjusted(0, 0, -1, -1))
+        p.end()
 
 
 class CarbonBar(QWidget):
