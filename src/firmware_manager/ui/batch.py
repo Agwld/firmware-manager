@@ -24,6 +24,7 @@ class BatchFlashDialog(Sheet):
         self.run: FlashRun | None = None
         self.queue: list[tuple] = []   # (board, entry, release, asset)
         self.results: dict[str, str] = {}
+        self.items: dict[str, tuple] = {}   # board_id -> its queue entry, for "Try again"
 
         box = Section()
         grid = box.grid
@@ -67,6 +68,7 @@ class BatchFlashDialog(Sheet):
                 st.setText("Waiting")
                 st.setObjectName("muted")
                 self.queue.append((b, entry, rel, asset))
+                self.items[bid] = (b, entry, rel, asset)
             for w in (name, change, st):
                 w.setMinimumHeight(26)
             for c, w in enumerate((name, change, bar, st)):
@@ -84,6 +86,13 @@ class BatchFlashDialog(Sheet):
         self.go_btn.setEnabled(bool(self.queue))
 
     def _start(self) -> None:
+        if self.results:   # "Try N again": only the boards that didn't make it
+            self.queue = [self.items[bid] for bid, r in self.results.items() if r != "ok"]
+            for b, *_ in self.queue:
+                self.results.pop(b.id, None)
+                self.status[b.id].setText("Waiting")
+                self.status[b.id].setStyleSheet(f"color:{theme.P.muted}")
+                self.bars[b.id].setValue(0)
         self.box.begin()
         self.go_btn.setEnabled(False)
         self.close_btn.setText("Stop")
@@ -135,8 +144,15 @@ class BatchFlashDialog(Sheet):
         self._next()
 
     def _summarise(self) -> None:
-        done = sum(v == "ok" for v in self.results.values())
-        self.go_btn.setText("Done" if done == len(self.results) else f"{done} of {len(self.results)} done")
+        left = sum(v != "ok" for v in self.results.values())
+        if left:   # unpowered or failed boards: one click to go round again
+            self.go_btn.setText(f"Try {left} again")
+            self.go_btn.setEnabled(True)
+        else:
+            self.go_btn.setText("Done")
+            self.go_btn.setEnabled(True)
+            self.go_btn.clicked.disconnect()
+            self.go_btn.clicked.connect(self.accept)
 
     def _close(self) -> None:
         if self.run:

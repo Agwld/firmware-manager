@@ -202,8 +202,13 @@ def test_package_flash_skips_boards_that_are_not_connected(window, qtbot, monkey
     qtbot.waitUntil(lambda: not dlg.busy(), timeout=30000)
     assert dlg.results == {"vcu": "ok", "dash": "offline"}
     assert dlg.status["dash"].text() == "Not connected"
-    assert dlg.go_btn.text() == "1 of 2 done"
+    assert dlg.go_btn.text() == "Try 1 again" and dlg.go_btn.isEnabled()
     assert window.state.history.current("dash") is None  # nothing recorded for a board that never answered
+    monkeypatch.delenv("SUFST_FM_SIM_OFFLINE")   # someone powers the dash up
+    dlg.go_btn.click()
+    qtbot.waitUntil(lambda: not dlg.busy() and len(dlg.results) == 2, timeout=30000)
+    assert dlg.results == {"vcu": "ok", "dash": "ok"} and dlg.go_btn.text() == "Done"
+    assert window.state.history.current("vcu").tag == "v1.0.0"
 
 
 def test_cards_grow_with_the_window(window, qtbot):
