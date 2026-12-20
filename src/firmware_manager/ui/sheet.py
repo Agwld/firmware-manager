@@ -435,6 +435,10 @@ class SafetyOrLog(QWidget):
     def begin(self) -> None:
         self.log.clear()
         self.bar.setValue(0)
+        if hasattr(self, "phase"):   # a second attempt starts clean
+            self.phase.setStyleSheet("")
+            self.phase.setText("Starting…")
+            self.pct.setText("")
         self.stack.setCurrentIndex(1)
 
     def progress(self, phase: str, pct: int) -> None:

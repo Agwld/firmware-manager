@@ -209,11 +209,25 @@ class AppState(QObject):
         self.sync_status.emit(text)
 
     def _push_shared(self, key: str, path: str, text: str, message: str) -> None:
+        """Upload a shared file. One upload per file at a time: an edit made while the last one is
+        still going waits and goes up after it (two at once would refuse each other)."""
         if not self.shared:
             return
+        pushing = self.__dict__.setdefault("_pushing", {})   # path -> next (key, text, message) or None
+        if path in pushing:
+            pushing[path] = (key, text, message)
+            return
+        pushing[path] = None
         repo = self._repo()
 
+        def next_one() -> None:
+            queued = pushing.pop(path, None)
+            if queued:
+                q_key, q_text, q_message = queued
+                self._push_shared(q_key, path, q_text, q_message)
+
         def failed(exc: Exception) -> None:
+            pushing.pop(path, None)   # don't send a queued edit on top of someone else's
             if isinstance(exc, ConflictError):
                 self.message.emit(f"{path} was changed by someone else. Loaded their version; "
                                   "please redo your edit.")
@@ -221,8 +235,11 @@ class AppState(QObject):
             else:
                 self.message.emit(f"Could not upload {path}: {exc}")
 
-        self._run(lambda: repo.push_file(key, path, text, message),
-                  lambda _r: self.message.emit(f"Shared {path} updated"), failed)
+        def done(_r) -> None:
+            self.message.emit(f"Shared {path} updated")
+            next_one()
+
+        self._run(lambda: repo.push_file(key, path, text, message), done, failed)
 
     def save_binary(self, image_hash: str, path) -> None:
         """Keep a local build's exact file: a copy on this PC (works offline at the track) and one

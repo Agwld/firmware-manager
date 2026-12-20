@@ -685,3 +685,62 @@ def test_program_from_the_ide(window, qtbot, tmp_path, monkeypatch, srec):
     assert seen == [fw] and window.page.board_id == "vcu"
     assert st.settings.workspaces["vcu"] == str(t.workspace)
     server.close()
+
+
+def test_shared_uploads_of_one_file_go_one_at_a_time(window, qtbot, monkeypatch):
+    """Saving a package and then keeping its files both upload suites.json: the second waits for
+    the first, else GitHub refuses it as a conflict and asks the person to redo their edit."""
+    import threading
+    import time
+
+    st = window.state
+    st.settings.state_repo = "o/state"
+    calls, live = [], []
+    lock = threading.Lock()
+
+    class Repo:
+        def push_file(self, key, path, text, message):
+            with lock:
+                live.append(1)
+                assert len(live) == 1, "two uploads of one file at once"
+            time.sleep(0.15)
+            calls.append(text)
+            with lock:
+                live.pop()
+
+    monkeypatch.setattr(type(st), "_repo", lambda self: Repo())
+    for t in ("one", "two", "three"):
+        st._push_shared("suites", "suites.json", t, "edit")
+    qtbot.waitUntil(lambda: calls[-1:] == ["three"] and not st._pushing, timeout=5000)
+    assert calls == ["one", "three"]   # the middle edit was overtaken by the last before it went up
+
+
+def test_failed_programming_offers_try_again_in_the_same_dialog(window, qtbot, srec, tmp_path):
+    from PySide6.QtCore import QTimer
+
+    from firmware_manager.ui.program_sheet import ProgramSheet
+    from firmware_manager.ui.workers import FlashRun
+
+    window.open_board("vcu")
+    page, st = window.page, window.state
+    b = st.board("vcu")
+    files = [tmp_path / "missing.srec", srec()]   # first attempt fails, the retry works
+    seen = {}
+
+    def make(_note):
+        return FlashRun(b, st.settings, st.history, local_file=files.pop(0))
+
+    def drive():
+        sheet = next(w for w in window.findChildren(ProgramSheet) if w.isVisible())
+        sheet.go_btn.click()
+        qtbot.waitUntil(lambda: sheet.ok is False, timeout=20000)
+        seen["after_fail"] = (sheet.go_btn.text(), sheet.cancel_btn.text(), sheet.cancel_btn.isVisible())
+        sheet.go_btn.click()   # Try again
+        qtbot.waitUntil(lambda: sheet.ok is True, timeout=20000)
+        seen["after_retry"] = sheet.go_btn.text()
+        sheet.go_btn.click()
+
+    QTimer.singleShot(100, drive)
+    page._program("a local build", None, make)
+    assert seen["after_fail"] == ("Try again", "Close", True)
+    assert seen["after_retry"] == "Done"

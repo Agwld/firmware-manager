@@ -38,9 +38,10 @@ class ProgramSheet(Sheet):
         self.cancel_btn.setSizePolicy(sp)
 
     def _go(self) -> None:
-        if self.ok is not None:   # finished: this is the Done / Close button
+        if self.ok:   # finished: this is the Done button
             self.accept()
             return
+        self.ok = None   # first go, or "Try again" after a failure
         run = self.start_run(self.note.text().strip() if self.note else "")
         if run is None:
             self.reject()
@@ -51,17 +52,26 @@ class ProgramSheet(Sheet):
         self.body_box.begin()
         self.go_btn.setEnabled(False)
         self.go_btn.setText("Programming…")
+        self.cancel_btn.setText("Cancel")
+        self.cancel_btn.setEnabled(True)
+        self.cancel_btn.setVisible(True)
         run.signals.log.connect(self.body_box.log.appendPlainText)
         run.signals.progress.connect(self.body_box.progress)
         run.signals.finished.connect(self._finished)
 
     def _finished(self, ok: bool, msg: str) -> None:
+        silent = not ok and getattr(self.run, "not_connected", False)
+        cancelled = not ok and getattr(self.run, "cancelled", lambda: False)()
         self.run, self.ok = None, ok
         self.body_box.result(ok, "Done. Verified." if ok else
-                             "Failed. The board stays in its bootloader: you can try again.")
+                             "Cancelled." if cancelled else
+                             "The board didn't answer. Check it's powered, then try again." if silent else
+                             "Failed. The board stays in its bootloader, so you can try again.")
         self.go_btn.setEnabled(True)
-        self.go_btn.setText("Done" if ok else "Close")
-        self.cancel_btn.setVisible(False)
+        self.go_btn.setText("Done" if ok else "Try again")   # a retry is right here, same build
+        self.cancel_btn.setText("Close")
+        self.cancel_btn.setEnabled(True)
+        self.cancel_btn.setVisible(not ok)
 
     def _cancel(self) -> None:
         if self.run is not None:
