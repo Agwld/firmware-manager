@@ -184,6 +184,7 @@ def _res(name: str) -> str:
 def stylesheet() -> str:
     chevron = _res(f"chevron-{P.name}.svg")
     check = _res("check.svg")
+    menu_hover = accent_tint()
     return f"""
 * {{ font-family: {FONT}; }}
 QWidget {{ color: {P.fg}; font-size: 10pt; }}
@@ -275,9 +276,12 @@ QScrollBar::handle:vertical {{ background: {P.line}; border-radius: 5px; min-hei
 QScrollBar::add-line, QScrollBar::sub-line {{ height: 0; width: 0; }}
 QDialog, QMessageBox {{ background: {P.bg}; }}
 QToolTip {{ background: {P.card}; color: {P.fg}; border: 1px solid {P.line}; padding: 6px 8px; }}
-QMenu {{ background: {P.card}; border: 1px solid {P.line}; padding: 4px; }}
-QMenu::item {{ padding: 6px 18px; border-radius: 6px; }}
-QMenu::item:selected {{ background: {P.hover}; }}
+QMenu {{ background: {P.card}; border: 1px solid {P.card_line}; padding: 5px; }}
+QMenu[native="false"] {{ border-radius: 6px; }}
+QMenu::item {{ padding: 7px 26px 7px 12px; border-radius: 3px; color: {P.fg}; background: transparent; }}
+QMenu::item:selected {{ background: {menu_hover}; color: {P.fg}; }}
+QMenu::item:disabled {{ color: {P.muted}; }}
+QMenu::separator {{ height: 1px; background: {P.line}; margin: 5px 8px; }}
 """
 
 
@@ -305,6 +309,22 @@ def apply_palette(app) -> None:  # kept for older callers
 def accent_text() -> str:
     """The accent for text and outlines: the brand blue, lightened on dark backgrounds."""
     return ACCENT
+
+
+def round_menu(menu) -> None:
+    """Card-style corners for a popup menu: Windows 11 rounds it itself; elsewhere the menu
+    is drawn with see-through corners and a rounded stylesheet border."""
+    from PySide6.QtCore import Qt
+    from .chrome import native_round
+
+    if menu.property("native") is None:
+        menu.setWindowFlags(menu.windowFlags() | Qt.FramelessWindowHint | Qt.NoDropShadowWindowHint)
+        native = native_round(menu, P.card_line)
+        if not native:
+            menu.setAttribute(Qt.WA_TranslucentBackground)
+        menu.setProperty("native", native)
+        menu.style().unpolish(menu)
+        menu.style().polish(menu)
 
 
 def accent_tint() -> str:

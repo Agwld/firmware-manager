@@ -327,7 +327,7 @@ def test_trackside_local_build(window, qtbot, monkeypatch, tmp_path):
     cur = st.history.current("vcu")
     assert cur.tag == f"local:{sha[:7]}" and sha in cur.build
     assert window.home.tiles["vcu"].chip() == ("Local build", "local")   # CI hasn't built it yet
-    assert f"{sha[:7]}</span>" in page.current_lbl.text() and "on main" in page.current_lbl.text()
+    assert f"{sha[:7]}</span>" in page.current_lbl.text() and "On main" in page.current_lbl.toolTip()
 
     # CI builds the same commit: identical image, so it takes the build's name
     rel = st.releases["vcu"][0]

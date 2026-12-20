@@ -37,12 +37,23 @@ def ago(dt: datetime) -> str:
     return "just now"
 
 
-def when(dt: datetime) -> str:
-    """'Today 14:52', 'Yesterday 18:40' or '16 Dec 09:15', local time."""
+def day(dt: datetime) -> str:
+    """'Today', 'Yesterday', '16 Dec', or '16 Dec 2025' for another year, local time. The one
+    date style used everywhere in the app."""
     local = dt.astimezone()
-    days = (datetime.now().astimezone().date() - local.date()).days
-    day = "Today" if days == 0 else "Yesterday" if days == 1 else local.strftime("%d %b")
-    return f"{day} {local:%H:%M}"
+    today = datetime.now().astimezone().date()
+    days = (today - local.date()).days
+    if days == 0:
+        return "Today"
+    if days == 1:
+        return "Yesterday"
+    text = f"{local.day} {local:%b}"
+    return text if local.year == today.year else f"{text} {local.year}"
+
+
+def when(dt: datetime) -> str:
+    """'Today 14:52', 'Yesterday 18:40', '16 Dec 09:15' or '16 Dec 2025 09:15', local time."""
+    return f"{day(dt)} {dt.astimezone():%H:%M}"
 
 
 # ------------------------------------------------------------------ board art
@@ -406,24 +417,60 @@ class AddCard(Card):
 
 
 class Fade(QWidget):
-    """Fades the right edge of the carousel into the background."""
+    """Fades one edge of the carousel into the window background. It paints the window's own
+    background (glow included) with a soft alpha ramp, so there's no flat band, and caches the
+    result per size and theme."""
 
-    def __init__(self, parent):
+    def __init__(self, parent, side: str = "right"):
         super().__init__(parent)
+        self.side = side
         self.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self._key, self._pm = None, None
+
+    def _backdrop(self):
+        w = self.parentWidget()
+        while w is not None and not hasattr(w, "_paint_bg"):
+            w = w.parentWidget()
+        return w
 
     def paintEvent(self, _e):
-        from PySide6.QtGui import QLinearGradient
+        from PySide6.QtGui import QLinearGradient, QPixmap
 
+        bg = self._backdrop()
+        dpr = self.devicePixelRatioF()
+        origin = self.mapTo(bg, self.rect().topLeft()) if bg else None
+        key = (theme.P.name, self.size().toTuple(), dpr, origin.toTuple() if origin else None,
+               bg.size().toTuple() if bg else None)
+        if key != self._key:
+            self._key = key
+            pm = QPixmap(max(1, round(self.width() * dpr)), max(1, round(self.height() * dpr)))
+            pm.setDevicePixelRatio(dpr)
+            pm.fill(Qt.transparent)
+            q = QPainter(pm)
+            if bg is not None and getattr(bg, "_pm", None) is not None:
+                src = bg._pm
+                k = src.devicePixelRatio()
+                q.drawPixmap(QRectF(0, 0, self.width(), self.height()), src,
+                             QRectF(origin.x() * k, origin.y() * k, self.width() * k, self.height() * k))
+            else:
+                q.fillRect(self.rect(), QColor(theme.P.bg))
+            r = QRectF(self.rect())
+            g = QLinearGradient(r.topLeft(), r.topRight())
+            solid, clear = QColor(0, 0, 0, 255), QColor(0, 0, 0, 0)
+            if self.side == "right":
+                g.setColorAt(0, clear)
+                g.setColorAt(0.8, solid)
+                g.setColorAt(1, solid)
+            else:
+                g.setColorAt(0, solid)
+                g.setColorAt(0.2, solid)
+                g.setColorAt(1, clear)
+            q.setCompositionMode(QPainter.CompositionMode_DestinationIn)
+            q.fillRect(r, g)
+            q.end()
+            self._pm = pm
         p = QPainter(self)
-        r = QRectF(self.rect())
-        g = QLinearGradient(r.topLeft(), r.topRight())
-        c = QColor(theme.P.bg)
-        t = QColor(c)
-        t.setAlpha(0)
-        g.setColorAt(0, t)
-        g.setColorAt(1, c)
-        p.fillRect(r, g)
+        p.drawPixmap(0, 0, self._pm)
         p.end()
 
 
@@ -445,11 +492,12 @@ class Rail(QScrollArea):
         self.host.setAttribute(Qt.WA_TranslucentBackground)
         self.setWidget(self.host)
         self.viewport().setAutoFillBackground(False)
-        self.fade = Fade(self.viewport())
+        self.fade = Fade(self.viewport(), "right")
+        self.fade_l = Fade(self.viewport(), "left")
         self.anim = QPropertyAnimation(self.horizontalScrollBar(), b"value", self)
         self.anim.setDuration(320)
         self.anim.setEasingCurve(QEasingCurve.OutCubic)
-        self.horizontalScrollBar().valueChanged.connect(lambda _v: self.moved.emit())
+        self.horizontalScrollBar().valueChanged.connect(lambda _v: (self._place_fades(), self.moved.emit()))
         self.side = MIN_SIDE
         self.k = 1.0
 
@@ -497,10 +545,20 @@ class Rail(QScrollArea):
         self.host.resize(max(vw, width), self.height())
         for i, c in enumerate(self.cards):
             c.move(left + i * (self.cw + self.gap), 12)
-        self.fade.setVisible(over and self.horizontalScrollBar().value() < self.horizontalScrollBar().maximum())
-        self.fade.setGeometry(vw - 120, 0, 120, self.viewport().height())
-        self.fade.raise_()
+        self._place_fades()
         self.moved.emit()
+
+    def _place_fades(self) -> None:
+        sb = self.horizontalScrollBar()
+        over = self.overflowing
+        vw, vh = self.viewport().width(), self.viewport().height()
+        fw = max(40, self.side)   # just the margin: whole cards are never faded, only the one peeking in
+        self.fade.setGeometry(vw - fw, 0, fw, vh)
+        self.fade_l.setGeometry(0, 0, fw, vh)
+        self.fade.setVisible(over and sb.value() < sb.maximum())
+        self.fade_l.setVisible(over and sb.value() > 0)
+        self.fade.raise_()
+        self.fade_l.raise_()
 
     def resizeEvent(self, e):
         super().resizeEvent(e)
@@ -809,7 +867,9 @@ class HomePage(QWidget):
         m = QMenu(self)
         m.addAction("Open", lambda: self.open_board.emit(board_id))
         m.addAction("Edit board…", lambda: self.edit_board.emit(board_id))
+        m.addSeparator()
         m.addAction("Check for new releases", lambda: self.state.refresh_releases(board_id))
+        theme.round_menu(m)
         m.exec(QCursor.pos())
 
     def _update_nav(self) -> None:

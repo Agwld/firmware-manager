@@ -28,7 +28,8 @@ def _day(iso: str) -> str:
     """'2026-12-17T10:00:00Z' -> '17 Dec'."""
     from datetime import datetime
     try:
-        return datetime.fromisoformat(iso.replace("Z", "+00:00")).strftime("%d %b").lstrip("0")
+        from .home import day
+        return day(datetime.fromisoformat(iso.replace("Z", "+00:00")))
     except ValueError:
         return iso
 

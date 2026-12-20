@@ -19,7 +19,7 @@ from ..image import ImageError
 from ..localbuild import LocalBuild, inspect
 from ..status import latest_release
 from . import terms, theme
-from .home import ago, paint_board_art
+from .home import ago, day, paint_board_art, when
 from .state import AppState
 from .sheet import SafetyBox, Section, Sheet, notify
 from .workers import FlashRun
@@ -33,10 +33,9 @@ def _when_col(r) -> str:
     """Date for a release; date, time and who pushed it for a build."""
     if not r.published_at:
         return ""
-    t = r.published_at.astimezone()
     if r.kind == "build":
-        return " · ".join(x for x in (t.strftime("%d %b %H:%M"), r.author) if x)
-    return t.strftime("%d %b %Y")
+        return " · ".join(x for x in (when(r.published_at), r.author) if x)
+    return day(r.published_at)
 
 
 def _first_line(text: str) -> str:
@@ -122,6 +121,10 @@ class BoardPage(QWidget):
         meta.addWidget(self.current_lbl)
         meta.addStretch()
         info.addLayout(meta)
+        self.target_lbl = QLabel(" ")   # the active package's version, when the board differs
+        self.target_lbl.setObjectName("muted")
+        self.target_lbl.setTextFormat(Qt.RichText)
+        info.addWidget(self.target_lbl)
         self.subtitle = QLabel()
         self.subtitle.setObjectName("soft")
         self.subtitle.setTextFormat(Qt.RichText)
@@ -335,35 +338,39 @@ class BoardPage(QWidget):
         self.pill.setFixedHeight(24)
         rep = self.state.reported.get(b.id)
         presence = self.state.presence(b.id)
+        bold = f"color:{P.fg}; font-weight:600"
         if rep:
-            text = (f"<span style='color:{theme.GOOD}'>●</span>&nbsp;<span style='color:{P.fg}; font-weight:600'>"
-                    f"{rep.version}</span><span style='color:{P.muted}'>&nbsp;&nbsp;running now"
-                    + (f" · build {rep.commit}" + (" (uncommitted changes)" if rep.dirty else "") if rep.commit else "")
-                    + "</span>")
+            text = (f"<span style='color:{theme.GOOD}'>●</span>&nbsp;<span style='color:{P.muted}'>Running</span>"
+                    f"&nbsp;<span style='{bold}'>{rep.version}</span>")
+            tip = (f"Build {rep.commit}" + (" with uncommitted changes" if rep.dirty else "")) if rep.commit else ""
             if self.state.off_tool(b.id):
-                text += (f"<span style='color:{theme.BAD}'> · not what the records say"
+                text += (f"<span style='color:{theme.BAD}'>&nbsp;&nbsp;not what the records say"
                          f"{f' ({self.state.describe(cur)[0]})' if cur else ''}</span>")
         elif cur:
             # the pill already says what kind of local build it is: here the base commit and branch
             name, tip, _state = self.state.describe(cur)
             build = LocalBuild.loads(cur.build)
             if cur.tag.startswith("local:"):
-                shown = (f"{build.short}" + (f"</span><span style='color:{P.muted}'> on {build.branch}" if build.branch
-                                             else "") if build and build.commit else "File")
+                shown = build.short if build and build.commit else "File"
+                if build and build.branch:
+                    tip = f"On {build.branch}" + (f"\n{tip}" if tip else "")
             else:
                 shown = name
-            self.current_lbl.setToolTip(tip)
-            text = (("<span style='color:%s'>○</span>&nbsp;" % P.muted if presence == "offline" else "")
-                    + f"<span style='color:{P.fg}; font-weight:600'>{shown}</span>"
-                    f"<span style='color:{P.muted}'>&nbsp;&nbsp;on the car · flashed {ago(cur.finished_at)}"
-                    f" by {cur.user or '?'}</span>")
+            offline = presence == "offline"
+            text = (("<span style='color:%s'>○</span>&nbsp;" % P.muted if offline else "")
+                    + f"<span style='{bold}'>{shown}</span>"
+                    f"<span style='color:{P.muted}'>&nbsp;&nbsp;flashed {ago(cur.finished_at)}</span>")
+            tip = "\n".join(x for x in (tip, f"Flashed by {cur.user or '?'}") if x)
         else:
-            text = f"<span style='color:{P.muted}'>No flash recorded yet</span>"
+            text, tip = f"<span style='color:{P.muted}'>No flash recorded yet</span>", ""
+        self.current_lbl.setText(text)
+        self.current_lbl.setToolTip(tip)
         wanted, ok = self.state.suite_match(b.id)
         if wanted and not ok:
-            name = self.state.suites.active.name
-            text += f"<span style='color:{P.muted}'> · {name} {terms.set_}: {wanted}</span>"
-        self.current_lbl.setText(text)
+            self.target_lbl.setText(f"{self.state.suites.active.name} {terms.set_}: "
+                                    f"<span style='{bold}'>{wanted}</span>")
+        else:
+            self.target_lbl.setText(" ")   # keeps its line, so nothing below moves
 
         if s.transport == "can":
             slot = f" · 0x{b.can.tx_id:X} / 0x{b.can.rx_id:X}"
@@ -459,7 +466,7 @@ class BoardPage(QWidget):
         for i, r in enumerate(recs):
             name, tip, _st = self.state.describe(r)
             vals = [
-                r.finished_at.astimezone().strftime("%d %b %Y  %H:%M"), name,
+                when(r.finished_at), name,
                 "Verified" if r.success else "Failed", dict(TRANSPORTS).get(r.transport, r.transport),
                 r.user, r.message,
             ]

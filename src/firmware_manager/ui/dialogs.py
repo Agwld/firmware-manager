@@ -24,6 +24,7 @@ from ..config import (
 )
 from ..suites import IGNORE, Suite
 from . import terms, theme
+from .home import when
 from .sheet import Section, Segmented, Sheet, ask, notify
 from .. import github_auth
 
@@ -48,6 +49,19 @@ class HexSpin(QSpinBox):
         self.setRange(0, maximum)
         self.setDisplayIntegerBase(16)
         self.setPrefix("0x")
+
+
+def _made(iso: str) -> str:
+    """'today', 'yesterday' or '16 Dec' for a package's ISO creation date."""
+    from datetime import date, datetime
+
+    from .home import day
+    try:
+        d = date.fromisoformat(iso[:10])
+    except ValueError:
+        return iso
+    text = day(datetime(d.year, d.month, d.day, 12).astimezone())
+    return text.lower() if text in ("Today", "Yesterday") else text
 
 
 def _link_button(text: str, slot) -> QPushButton:
@@ -697,7 +711,7 @@ class SuitesDialog(Sheet):
                     f"font-size:8.5pt; font-weight:600'>&nbsp;Active&nbsp;</span>") if active else ""
             name = QLabel(f"<span style='font-weight:600; font-size:11pt'>{s.name}</span>{chip}")
             v.addWidget(name)
-            meta = QLabel(f"{len(ok)} of {len(part)} boards match  ·  made {s.created}")
+            meta = QLabel(f"{len(ok)} of {len(part)} boards match  ·  made {_made(s.created)}")
             meta.setObjectName("muted")
             v.addWidget(meta)
             acts = QWidget()
@@ -783,7 +797,7 @@ class HistoryDialog(Sheet):
         self.table.setUpdatesEnabled(False)
         for i, r in enumerate(recs):
             version, tip, _st = state.describe(r)   # what the build is called now (tag, commit, local)
-            vals = [r.finished_at.astimezone().strftime("%d %b %Y  %H:%M"), names.get(r.board_id, r.board_id),
+            vals = [when(r.finished_at), names.get(r.board_id, r.board_id),
                     version, "Verified" if r.success else "Failed",
                     dict(TRANSPORTS).get(r.transport, r.transport), r.user, r.message]
             for c, v in enumerate(vals):
