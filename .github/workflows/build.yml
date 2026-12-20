@@ -44,6 +44,10 @@ jobs:
           python-version: "3.12"
       - run: pip install -e ".[dev]"
       - run: python tools/fetch_openblt.py
+      - name: Tests on Windows (named-pipe handover, DWM corners, file paths)
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python -m pytest -q
       - run: python -m PyInstaller --noconfirm firmware-manager.spec
       - name: Zip
         shell: pwsh
