@@ -21,13 +21,23 @@ def board(pins="CAN1 PB8/PB9"):
 
 def test_settings_block_round_trips():
     blk = settings_block(board(), 1_000_000)
-    assert len(blk) == 32 and blk[:4] == b"SFBL"
-    assert int.from_bytes(blk[28:], "little") == zlib.crc32(blk[:28])
-    assert read_settings(blk) == {"rx_id": 0x7E5, "tx_id": 0x7E6, "extended": False, "can": 1,
-                                  "rx_pin": "PB8", "tx_pin": "PB9", "bitrate": 1_000_000}
-    assert read_settings(blk[:28] + b"\0\0\0\0") is None   # bad CRC
+    assert len(blk) == 64 and blk[:4] == b"SFBL"
+    assert int.from_bytes(blk[60:], "little") == zlib.crc32(blk[:60])
+    assert read_settings(blk) == {"rx_id": 0x7E5, "tx_id": 0x7E6, "extended": False, "channels": [
+        {"can": 1, "rx_pin": "PB8", "tx_pin": "PB9", "bitrate": 1_000_000}]}
+    assert read_settings(blk[:60] + b"\0\0\0\0") is None   # bad CRC
     with pytest.raises(ValueError, match="CAN-S pins"):
         settings_block(board(""), 1_000_000)
+
+
+def test_settings_block_lists_can_t_too():
+    b = board()
+    b.can_t_pins = "CAN2 PB12/PB13"
+    chans = read_settings(settings_block(b, 1_000_000))["channels"]
+    assert [(c["can"], c["rx_pin"], c["tx_pin"]) for c in chans] == [(1, "PB8", "PB9"), (2, "PB12", "PB13")]
+    b.can_t_pins = "CAN1 PA11/PA12"
+    with pytest.raises(ValueError, match="same peripheral"):
+        settings_block(b, 1_000_000)
 
 
 def test_only_real_bootloaders_are_accepted(tmp_path):
@@ -38,7 +48,7 @@ def test_only_real_bootloaders_are_accepted(tmp_path):
         check_bootloader([(0x08000000, b"\x00" * (SETTINGS_ADDR - 0x08000000 + 4))])
     f = write_srec([(0x08000000, bytes(range(64)))], tmp_path / "bl.srec")
     segs = install_image(f, board(), 500_000)
-    assert segs[-1][0] == SETTINGS_ADDR and read_settings(segs[-1][1])["bitrate"] == 500_000
+    assert segs[-1][0] == SETTINGS_ADDR and read_settings(segs[-1][1])["channels"][0]["bitrate"] == 500_000
 
 
 def test_one_bootloader_per_chip(tmp_path):

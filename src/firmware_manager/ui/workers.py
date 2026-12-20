@@ -206,6 +206,7 @@ class BootloaderRun(QRunnable):
         self._cancel = threading.Event()
         self.not_connected = False
         self.untouched = False
+        self.image_hash, self.device = "", 0   # which bootloader went on, and the chip
 
     def log(self, text: str) -> None:
         self.signals.log.emit(text)
@@ -256,6 +257,7 @@ class BootloaderRun(QRunnable):
                 raise FlashError(f"No bootloader for {FAMILIES.get(dev, f'device 0x{dev:03X}')}. "
                                  "Add one on the Bootloaders page.")
             tag, asset = f"bootloader:{bl.file}", bl.file
+            self.image_hash, self.device = bl.image, dev
             self.log(f"Fetching {bl.file}…")
             src = self.fetch(bl.image)
             try:
@@ -268,7 +270,8 @@ class BootloaderRun(QRunnable):
             image = write_srec(segs, out / f"bootloader-{self.board.id}.srec")
             sha = sha256_file(image)
             self.log(f"Settings block: CMD 0x{self.board.can.tx_id:X}, RESP 0x{self.board.can.rx_id:X}, "
-                     f"{self.board.can_pins}, {self.settings.can_bitrate // 1000} kbit/s")
+                     f"CAN-S {self.board.can_pins}"
+                     + (f", CAN-T {self.board.can_t_pins}" if self.board.can_t_pins else ""))
             if simulated:
                 SimulatedFlasher().flash(FlashJob(self.board, image, self.settings), self)
             else:
@@ -288,8 +291,11 @@ class BootloaderRun(QRunnable):
     def _finish(self, ok, msg, tag, asset, sha, started) -> None:
         if not (self.not_connected or self.untouched):
             try:
+                import json
+                build = json.dumps({"source": "bootloader", "image": self.image_hash,
+                                    "note": f"0x{self.device:03X}"}) if self.image_hash else ""
                 self.history.record(self.board.id, tag, asset, sha, "stlink", self.settings.backend, ok, msg,
-                                    started)
+                                    started, build)
             except Exception as exc:
                 msg += f" (could not save history: {exc})"
         self.log(("OK: " if ok else "FAILED: ") + msg)

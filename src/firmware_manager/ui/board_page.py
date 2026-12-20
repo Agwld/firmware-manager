@@ -116,6 +116,11 @@ class BoardPage(QWidget):
         code.setToolTip("Open the board's firmware in VS Code. First use clones the repo and installs the tools.")
         code.clicked.connect(self._open_code)
         top.addWidget(code)
+        bl = QPushButton("Install bootloader")
+        bl.setObjectName("link")
+        bl.setToolTip("Install the bootloader over ST-Link. Erases the whole chip.")
+        bl.clicked.connect(self._install_bootloader)
+        top.addWidget(bl)
         edit = QPushButton("Edit board")
         edit.setObjectName("link")
         edit.clicked.connect(lambda: self.board_id and self.edit_board.emit(self.board_id))
@@ -152,6 +157,22 @@ class BoardPage(QWidget):
         self.subtitle.setOpenExternalLinks(True)
         self.subtitle.setWordWrap(True)
         info.addWidget(self.subtitle)
+        # a board with no bootloader, or an older one than the team's file for its chip
+        self.bl_row = QWidget()
+        bh = QHBoxLayout(self.bl_row)
+        bh.setContentsMargins(0, 4, 0, 0)
+        bh.setSpacing(12)
+        self.bl_lbl = QLabel()
+        self.bl_lbl.setObjectName("amberNote")
+        bh.addWidget(self.bl_lbl)
+        self.bl_btn = QPushButton("Install bootloader")
+        self.bl_btn.setObjectName("rowButton")
+        self.bl_btn.setCursor(Qt.PointingHandCursor)
+        self.bl_btn.clicked.connect(self._install_bootloader)
+        bh.addWidget(self.bl_btn)
+        bh.addStretch()
+        info.addWidget(self.bl_row)
+        self.bl_row.hide()
         info.addSpacing(14)
 
         buttons = QHBoxLayout()
@@ -332,6 +353,9 @@ class BoardPage(QWidget):
         self.pill.setStyleSheet(f"QLabel {{ background:{bg}; color:{fg}; border:1px solid transparent; "
                                 "border-radius:3px; padding:0 11px; font-size:%spt; font-weight:600; }" % theme.SMALL)
         self.pill.setFixedHeight(24)
+        note = self._bootloader_note()
+        self.bl_lbl.setText(note)
+        self.bl_row.setVisible(bool(note))
         rep = self.state.reported.get(b.id)
         presence = self.state.presence(b.id)
         bold = f"color:{P.fg}; font-weight:600"
@@ -848,6 +872,31 @@ class BoardPage(QWidget):
         self.tag_btn.setEnabled(False)
         self.state._run(work, done, lambda exc: (notify(self, "Couldn't tag the build", str(exc)),
                                                  self._update_buttons()))
+
+    def _bootloader_note(self) -> str:
+        """Amber note when the board needs its bootloader installed or updated, else ""."""
+        kind, bl = self.state.bootloader_state(self.board_id)
+        if kind == "none":
+            return "No bootloader installed."
+        if kind == "outdated":
+            return f"Older bootloader than {bl.file}."
+        return ""
+
+    def _install_bootloader(self) -> None:
+        from .workers import BootloaderRun
+
+        b, st = self.board, self.state
+        if not b or self.run or st.busy():
+            return
+
+        def start(_note: str):
+            run = BootloaderRun(b, st.settings, st.history, st.bootloaders, st.fetch_binary)
+            self._start(run)
+            return run
+
+        ProgramSheet("", b.name, start, parent=self, title=f"Install the bootloader on {b.name}?",
+                     go="Install bootloader", done="Installed and verified.",
+                     warn="Erases the whole chip, including the application.").exec()
 
     def _start(self, run: FlashRun) -> None:
         """Run it in the background; the programming dialog shows the progress."""

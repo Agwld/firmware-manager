@@ -70,6 +70,11 @@ def board_chip(state, board_id: str) -> tuple[str, str]:
         return (f"{n} newer build{'s' if n != 1 else ''}", "na") if n else ("Latest", "ok")
     if st.state is State.LAST_FLASH_FAILED:
         return "Last programming failed", "failed"
+    kind, _bl = state.bootloader_state(board_id)
+    if kind == "none":
+        return "No bootloader", "local"
+    if kind == "outdated":
+        return "Bootloader out of date", "local"
     if st.state is State.LOCAL_BUILD:
         from ..localbuild import LABELS
         return LABELS.get(state.local_state(board_id), "Local build"), "local"
@@ -803,6 +808,7 @@ class HomePage(QWidget):
     add_board = Signal()
     edit_board = Signal(str)
     program_build = Signal(str)   # program the newest build in the board's workspace
+    install_bootloader = Signal(str)
     manage_suites = Signal()
     plan_suite = Signal()
     load_suite = Signal(str)
@@ -893,6 +899,7 @@ class HomePage(QWidget):
         m.addAction("Open", lambda: self.open_board.emit(board_id))
         if latest_build(self.state.settings.workspaces.get(board_id)):
             m.addAction("Program your build", lambda: self.program_build.emit(board_id))
+        m.addAction("Install bootloader…", lambda: self.install_bootloader.emit(board_id))
         m.addAction("Edit board…", lambda: self.edit_board.emit(board_id))
         m.addSeparator()
         m.addAction("Refresh builds from GitHub", lambda: self.state.refresh_releases(board_id))

@@ -558,6 +558,13 @@ class BoardDialog(Sheet):
             self.pins.addItem(f"{periph}  ·  RX {rx}, TX {tx}", f"{periph} {rx}/{tx}")
         self.pins.setCurrentIndex(max(0, self.pins.findData(b.can_pins)))
         flash.row("pins", "CAN-S pins", self.pins, "Written to the bootloader when it is installed.")
+        self.t_pins = QComboBox()
+        self.t_pins.addItem("Not on CAN-T", "")
+        for periph, rx, tx in CAN_PINS:
+            self.t_pins.addItem(f"{periph}  ·  RX {rx}, TX {tx}", f"{periph} {rx}/{tx}")
+        self.t_pins.setCurrentIndex(max(0, self.t_pins.findData(b.can_t_pins)))
+        flash.row("tpins", "CAN-T pins", self.t_pins, "The bootloader listens on CAN-S and CAN-T, "
+                  "so the board can be programmed from either bus.")
         self.flash_section = flash
         self.add(flash)
 
@@ -632,7 +639,12 @@ class BoardDialog(Sheet):
             can=CanIds(self.tx.value(), self.rx.value(), self.ext.isChecked()),
             connect_mode=self.fixed.connect_mode, image=self.image, links=links,
             can_pins=self.pins.currentData() or "",
+            can_t_pins=self.t_pins.currentData() or "",
         )
+        s_p, t_p = board.can_pins.split(" ")[0], board.can_t_pins.split(" ")[0]
+        if board.can_t_pins and s_p == t_p:
+            notify(self, "Same CAN peripheral", f"CAN-S and CAN-T can't both use {s_p}.")
+            return
         try:
             validate_boards(self.others + [board])
         except ValueError as exc:

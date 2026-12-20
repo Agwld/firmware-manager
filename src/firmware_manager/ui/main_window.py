@@ -50,7 +50,6 @@ class MainWindow(QMainWindow):
         from .bootloaders import BootloadersPage
         self.bootloaders = BootloadersPage(state)
         self.bootloaders.back.connect(self.go_home)
-        self.bootloaders.edit_board.connect(self.edit_board)
         self.stack.addWidget(self.bootloaders)
         self.footer = Footer()
 
@@ -73,6 +72,7 @@ class MainWindow(QMainWindow):
         self.home.add_board.connect(self.add_board)
         self.home.edit_board.connect(self.edit_board)
         self.home.program_build.connect(self.program_build)
+        self.home.install_bootloader.connect(lambda bid: (self.open_board(bid), self.page._install_bootloader()))
         self.home.manage_suites.connect(self.open_packages)
         self.home.open_history.connect(self.open_history)
         self.home.plan_suite.connect(self.plan_package)
@@ -87,7 +87,7 @@ class MainWindow(QMainWindow):
         state.history_changed.connect(lambda _b: self._update_footer())
 
         self._batch_running = False
-        state.busy = lambda: self.page.busy() or self._batch_running or self.bootloaders.busy()
+        state.busy = lambda: self.page.busy() or self._batch_running
         state.bus_changed.connect(self._bus_changed)
 
         # F5 checks GitHub and syncs; Esc (or the mouse's back button) goes back to the boards

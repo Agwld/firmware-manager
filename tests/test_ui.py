@@ -38,7 +38,7 @@ def window(qtbot, tmp_path, monkeypatch):
 
 def test_home_has_a_tile_per_board(window):
     assert set(window.home.tiles) == {"vcu", "dash"}
-    assert window.home.tiles["vcu"].chip() == ("No record", "na")
+    assert window.home.tiles["vcu"].chip() == ("No bootloader", "local")   # brand new: nothing recorded
     assert not window.home.rail.overflowing  # two boards sit centred
     assert not window.home.next_btn.isVisible()
 
@@ -1016,7 +1016,7 @@ def test_copy_car_state_lists_every_board(window):
     assert len(text) == 3
 
 
-def test_bootloaders_page_installs_with_the_board_settings(window, qtbot, tmp_path, monkeypatch):
+def test_board_without_a_bootloader_is_flagged_and_installs(window, qtbot, tmp_path, monkeypatch):
     from firmware_manager.bootloaders import Bootloader, BootloaderStore
     from firmware_manager.image import write_srec
 
@@ -1025,21 +1025,31 @@ def test_bootloaders_page_installs_with_the_board_settings(window, qtbot, tmp_pa
     window.bootloaders.refresh()
     window._nav("bootloaders")
     assert window.stack.currentWidget() is window.bootloaders
+    assert window.home.tiles["vcu"].chip() == ("No bootloader", "local")   # nothing ever programmed
     bl_file = write_srec([(0x08000000, bytes(range(256)))], tmp_path / "openblt.srec")
     st.bootloaders.put(Bootloader(0x449, "openblt_f7.elf", "f00d"))
     st.fetch_binary = lambda image: bl_file
-    window.bootloaders.refresh()
 
+    window.open_board("vcu")
+    page = window.page
+    assert page.bl_row.isVisibleTo(page) and page.bl_lbl.text() == "No bootloader installed."
     sheets = []
-    monkeypatch.setattr("firmware_manager.ui.bootloaders.ProgramSheet.exec",
+    monkeypatch.setattr("firmware_manager.ui.board_page.ProgramSheet.exec",
                         lambda self: sheets.append(self) or self._go())
-    window.bootloaders.install("vcu")
-    qtbot.waitUntil(lambda: window.bootloaders.run is None, timeout=20000)
+    page._install_bootloader()
+    qtbot.waitUntil(lambda: page.run is None, timeout=20000)
     assert sheets[0].go_btn.text() == "Done", sheets[0].body_box.log.toPlainText()
     last = st.history.last_bootloader("vcu")
     assert last and last.tag == "bootloader:openblt_f7.elf" and last.transport == "stlink"
     assert st.history.current("vcu") is None   # the chip was erased: no application
     assert st.describe(last)[0] == "Bootloader openblt_f7.elf"
+    assert st.bootloader_state("vcu")[0] == "current" and not page.bl_row.isVisibleTo(page)
+    assert st.local_builds() == {}   # a bootloader is never offered as an application build
+
+    st.bootloaders.put(Bootloader(0x449, "openblt_f7_v2.elf", "beef"))   # the team's file moves on
+    page.reload()
+    assert page.bl_lbl.text() == "Older bootloader than openblt_f7_v2.elf."
+    assert window.home.tiles["vcu"].chip() == ("Bootloader out of date", "local")
 
 
 def test_install_refused_without_pins(window, qtbot, tmp_path, monkeypatch):
@@ -1049,11 +1059,12 @@ def test_install_refused_without_pins(window, qtbot, tmp_path, monkeypatch):
     st.bootloaders = BootloaderStore(tmp_path / "bl.json")
     st.bootloaders.put(Bootloader(0x449, "openblt_f7.elf", "f00d"))
     st.board("vcu").can_pins = ""
+    window.open_board("vcu")
     sheets = []
-    monkeypatch.setattr("firmware_manager.ui.bootloaders.ProgramSheet.exec",
+    monkeypatch.setattr("firmware_manager.ui.board_page.ProgramSheet.exec",
                         lambda self: sheets.append(self) or self._go())
-    window.bootloaders.install("vcu")
-    qtbot.waitUntil(lambda: window.bootloaders.run is None, timeout=5000)
+    window.page._install_bootloader()
+    qtbot.waitUntil(lambda: window.page.run is None, timeout=5000)
     assert sheets[0].body_box.phase.text().startswith("Not started: CAN-S pins for VCU aren't set")
     assert st.history.last_bootloader("vcu") is None
 

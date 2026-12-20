@@ -25,6 +25,11 @@ GOOD = "#34c759"
 BAD = "#ff5a52"
 
 
+def amber() -> str:
+    """Text colour for amber notes: worth a second look, not an error."""
+    return "#f2b552" if P.dark else "#93580a"
+
+
 @dataclass(frozen=True)
 class Palette:
     name: str
@@ -261,7 +266,7 @@ QPushButton#dangerLink {{ border: none; background: transparent; color: {BAD}; p
 QPushButton#dangerLink:hover {{ background: transparent; text-decoration: underline; }}
 QPushButton#rowLink {{ border: none; background: transparent; padding: 2px 6px; color: {P.muted}; font-weight: 500; }}
 QPushButton#rowLink:hover {{ color: {accent_text()}; background: transparent; }}
-QLabel#amberNote {{ color: {"#f2b552" if P.dark else "#93580a"}; font-weight: 600; }}
+QLabel#amberNote {{ color: {amber()}; font-weight: 600; }}
 QPushButton#rowButton {{ padding: 4px 16px; font-weight: 600; }}
 QLabel#info {{ border: 1px solid {P.muted}; border-radius: 8px; color: {P.muted}; font-size: 8pt;
     font-weight: 700; font-family: Georgia, serif; font-style: italic; background: transparent; }}

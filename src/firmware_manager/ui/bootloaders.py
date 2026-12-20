@@ -16,10 +16,8 @@ from ..image import ImageError, hash_file, load
 from . import theme
 from .home import ago
 from .libraries import _link
-from .program_sheet import ProgramSheet
 from .sheet import Section, Sheet, ask, notify
 from .state import AppState
-from .workers import BootloaderRun
 
 
 def _row() -> tuple[QFrame, QHBoxLayout]:
@@ -56,7 +54,6 @@ class BootloadersPage(QWidget):
     def __init__(self, state: AppState):
         super().__init__()
         self.state = state
-        self.run: BootloaderRun | None = None
         outer = QVBoxLayout(self)
         outer.setContentsMargins(64, 18, 64, 20)
         outer.setSpacing(0)
@@ -86,9 +83,6 @@ class BootloadersPage(QWidget):
         state.history_changed.connect(lambda _b: self.refresh())
         self.refresh()
 
-    def busy(self) -> bool:
-        return self.run is not None
-
     # ------------------------------------------------------------------ list
     def refresh(self) -> None:
         while self.list.count():
@@ -110,35 +104,28 @@ class BootloadersPage(QWidget):
                 pass
             meta = "  ·  ".join(x for x in (bl.file, bl.image[:8], f"added {when}" if when else "",
                                              f"by {bl.by}" if bl.by else "") if x)
-            lay.addLayout(_texts(bl.family, meta), 1)
+            lay.addLayout(_texts(bl.family, meta + self._usage(bl)), 1)
             lay.addWidget(_link("Replace", lambda _=False, d=bl.device_id: self.add(d)))
             lay.addWidget(_link("Remove", lambda _=False, b=bl: self.remove(b)))
             self.list.addWidget(f)
 
-        self.list.addSpacing(14)
-        self.list.addWidget(_heading("Boards"))
-        for b in st.boards:
-            f, lay = _row()
-            last = st.history.last_bootloader(b.id)
-            ids = f"CMD 0x{b.can.tx_id:X} / RESP 0x{b.can.rx_id:X}"
-            pins = b.can_pins or f"<span style='color:{theme.BAD}'>CAN-S pins not set</span>"
-            done = (f"{last.tag.split(':', 1)[1]} installed {ago(last.finished_at)} by {last.user}"
-                    if last else "No install recorded")
-            lay.addLayout(_texts(b.name, f"{ids}  ·  {pins}  ·  {done}"), 1)
-            if not b.can_pins:
-                lay.addWidget(_link("Edit board", lambda _=False, bid=b.id: self.edit_board.emit(bid)))
-            btn = QPushButton("Install")
-            btn.setObjectName("rowButton")
-            btn.setCursor(Qt.PointingHandCursor)
-            btn.setEnabled(bool(b.can_pins and st.bootloaders.items))
-            btn.setToolTip("Install over ST-Link. Erases the whole chip." if btn.isEnabled() else
-                           "Needs a bootloader file and the board's CAN-S pins")
-            btn.clicked.connect(lambda _=False, bid=b.id: self.install(bid))
-            lay.addWidget(btn)
-            self.list.addWidget(f)
         self.list.addStretch()
 
-    edit_board = Signal(str)
+    def _usage(self, bl: Bootloader) -> str:
+        """'  ·  on 3 boards, 1 older' for the boards with this chip."""
+        st = self.state
+        kinds = [st.bootloader_state(b.id)[0] for b in st.boards if st.board_device(b.id) == bl.device_id]
+        if not kinds:
+            return ""
+        on = sum(k == "current" for k in kinds)
+        old = sum(k == "outdated" for k in kinds)
+        none = sum(k == "none" for k in kinds)
+        parts = [f"on {on} board{'s' if on != 1 else ''}"]
+        if old:
+            parts.append(f"<span style='color:{theme.amber()}'>{old} older</span>")
+        if none:
+            parts.append(f"<span style='color:{theme.amber()}'>{none} without</span>")
+        return "  ·  " + ", ".join(parts)
 
     # ------------------------------------------------------------------ actions
     def add(self, device_id: int | None = None) -> None:
@@ -156,29 +143,6 @@ class BootloadersPage(QWidget):
                "Remove", danger=True):
             self.state.bootloaders.remove(bl.device_id)
             self.state.bootloaders_edited(f"Remove {bl.family} bootloader")
-
-    def install(self, board_id: str) -> None:
-        b = self.state.board(board_id)
-        if b is None or self.run is not None or self.state.busy():
-            return
-        st = self.state
-
-        def start(_note: str):
-            run = BootloaderRun(b, st.settings, st.history, st.bootloaders, st.fetch_binary)
-            run.setAutoDelete(False)
-            run.signals.finished.connect(lambda ok, msg: self._finished(b.id))
-            self.run = run
-            st.pool.start(run)
-            return run
-
-        ProgramSheet("", b.name, start, parent=self, title=f"Install the bootloader on {b.name}?",
-                     go="Install bootloader", done="Installed and verified.",
-                     warn="Erases the whole chip, including the application.").exec()
-
-    def _finished(self, board_id: str) -> None:
-        self.run = None
-        self.state.history_changed.emit(board_id)
-        self.state.sync()
 
 
 class AddBootloaderSheet(Sheet):

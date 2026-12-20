@@ -59,6 +59,8 @@ class LocalBuild:
             return None
         try:
             d = json.loads(text)
+            if d.get("source") == "bootloader":   # a bootloader install, not an application build
+                return None
             return LocalBuild(
                 source=str(d.get("source", "local")), commit=str(d.get("commit", "")),
                 branch=str(d.get("branch", "")), dirty=bool(d.get("dirty")), image=str(d.get("image", "")),

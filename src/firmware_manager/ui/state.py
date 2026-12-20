@@ -101,6 +101,37 @@ class AppState(QObject):
         self._push_shared("libraries", LIBRARIES_PATH, self.libraries.dumps(), what)
         self.refresh_libraries()
 
+    def board_device(self, board_id: str) -> int | None:
+        """The board's chip (DBGMCU device ID): read at its last bootloader install, else from its
+        MCU name, else the only chip there is a bootloader for."""
+        from ..bootloaders import device_for_mcu, installed
+
+        dev = installed(self.history.last_bootloader(board_id))[1]
+        if dev is not None:
+            return dev
+        board = self.board(board_id)
+        dev = device_for_mcu(board.mcu) if board else None
+        if dev is None and len(self.bootloaders.items) == 1:
+            dev = self.bootloaders.items[0].device_id
+        return dev
+
+    def bootloader_state(self, board_id: str) -> tuple[str, object]:
+        """("none" | "outdated" | "current" | "unknown", the bootloader file for its chip or None).
+        none: never had a bootloader installed and never programmed over a bootloader link.
+        unknown: programmed over CAN etc., so it has one, but not installed by the app."""
+        from ..bootloaders import installed
+
+        dev = self.board_device(board_id)
+        bl = self.bootloaders.for_device(dev) if dev is not None else None
+        last = self.history.last_bootloader(board_id)
+        if last is None:
+            via = {r.transport for r in self.history.for_board(board_id) if r.success}
+            return ("unknown" if via - {"stlink", "external"} else "none"), bl
+        image = installed(last)[0]
+        if bl is not None and image and image != bl.image:
+            return "outdated", bl
+        return "current", bl
+
     def bootloaders_edited(self, what: str = "Update bootloaders") -> None:
         self.bootloaders.save()
         self.bootloaders_changed.emit()

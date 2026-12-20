@@ -1,7 +1,7 @@
 """Bootloaders: one OpenBLT build per chip family, installed over an ST-Link.
 
 The same bootloader file goes on every board with that chip. What differs per board (its
-CAN IDs, which pins carry CAN-S, the bus bitrate) is written by the app into a 32-byte
+CAN IDs, which pins carry CAN-S and CAN-T, the bitrates) is written by the app into a 64-byte
 settings block at the end of the bootloader's flash, at install time. The bootloader reads
 the block at start-up (see docs/bootloader-settings.md).
 
@@ -21,8 +21,11 @@ from .image import APP_START, BOOTLOADER_START, ImageError, Segments, load
 
 BOOTLOADERS_PATH = "bootloaders.json"
 
-# The settings block: the last 32 bytes of the bootloader's 32 KiB
-SETTINGS_ADDR = APP_START - 32
+# The settings block: the last 64 bytes of the bootloader's 32 KiB
+SETTINGS_SIZE = 64
+SETTINGS_ADDR = APP_START - SETTINGS_SIZE
+MAX_CHANNELS = 3
+CAN_T_BITRATE = 1_000_000   # assumed until confirmed; CAN-S uses the bus bitrate in Settings
 SETTINGS_MAGIC = 0x4C424653   # "SFBL"
 SETTINGS_VERSION = 1
 
@@ -35,6 +38,27 @@ FAMILIES = {
     0x419: "STM32F42x/F43x",
 }
 
+def device_for_mcu(mcu: str) -> int | None:
+    """Chip family of a part number like STM32F746ZG, or None."""
+    m = (mcu or "").upper()
+    for prefix, dev in (("STM32F74", 0x449), ("STM32F75", 0x449), ("STM32F76", 0x451), ("STM32F77", 0x451),
+                        ("STM32F72", 0x452), ("STM32F73", 0x452), ("STM32F40", 0x413), ("STM32F41", 0x413),
+                        ("STM32F42", 0x419), ("STM32F43", 0x419)):
+        if m.startswith(prefix):
+            return dev
+    return None
+
+
+def installed(rec) -> tuple[str, int | None]:
+    """(bootloader image hash, chip device ID) recorded with a bootloader install."""
+    try:
+        d = json.loads(rec.build) if rec and rec.build else {}
+    except ValueError:
+        d = {}
+    note = str(d.get("note", ""))
+    return str(d.get("image", "")), (int(note, 16) if note.startswith("0x") else None)
+
+
 # Pins that can carry CAN on the STM32F7 (peripheral, RX pin, TX pin)
 CAN_PINS = [
     ("CAN1", "PA11", "PA12"),
@@ -42,6 +66,8 @@ CAN_PINS = [
     ("CAN1", "PD0", "PD1"),
     ("CAN2", "PB12", "PB13"),
     ("CAN2", "PB5", "PB6"),
+    ("CAN3", "PA8", "PA15"),   # STM32F76x/F77x only
+    ("CAN3", "PB3", "PB4"),
 ]
 
 
@@ -111,39 +137,49 @@ def check_bootloader(segments: Segments) -> None:
                          f"before 0x{SETTINGS_ADDR:08X}, where the board settings go.")
 
 
+def _channel(pins: str, bitrate: int) -> bytes:
+    """8 bytes for one CAN channel: "CAN1 PB8/PB9" -> 1, 'B', 8, 'B', 9, 0, kbit/s."""
+    periph, both = pins.split(" ", 1)
+    rx, tx = both.split("/")
+    return bytes([int(periph[-1]), ord(rx[1]), int(rx[2:]), ord(tx[1]), int(tx[2:]), 0]) + \
+        (bitrate // 1000).to_bytes(2, "little")
+
+
 def settings_block(board: Board, bitrate: int) -> bytes:
-    """The 32-byte settings block for a board (little-endian; layout in docs/bootloader-settings.md)."""
+    """The 64-byte settings block for a board (little-endian; layout in docs/bootloader-settings.md).
+    Lists every CAN channel the board is on (CAN-S, then CAN-T): the bootloader listens on all."""
     if not board.can_pins:
         raise ValueError(f"CAN-S pins for {board.name} aren't set. Set them in Edit board.")
-    periph, pins = board.can_pins.split(" ", 1)
-    rx, tx = pins.split("/")
-    b = bytearray(32)
+    if board.can_t_pins and board.can_t_pins.split(" ")[0] == board.can_pins.split(" ")[0]:
+        raise ValueError(f"{board.name} has CAN-S and CAN-T on the same peripheral. Fix it in Edit board.")
+    channels = [(board.can_pins, bitrate)] + ([(board.can_t_pins, CAN_T_BITRATE)] if board.can_t_pins else [])
+    b = bytearray(SETTINGS_SIZE)
     b[0:4] = SETTINGS_MAGIC.to_bytes(4, "little")
     b[4:6] = SETTINGS_VERSION.to_bytes(2, "little")
-    b[6:8] = (32).to_bytes(2, "little")
+    b[6:8] = SETTINGS_SIZE.to_bytes(2, "little")
     b[8:12] = board.can.tx_id.to_bytes(4, "little")    # the bootloader receives on the PC's CMD id
     b[12:16] = board.can.rx_id.to_bytes(4, "little")   # and answers on the RESP id
     b[16] = 1 if board.can.extended else 0
-    b[17] = int(periph[-1])                            # 1 = CAN1, 2 = CAN2
-    b[18], b[19] = ord(rx[1]), int(rx[2:])             # e.g. "PB8" -> 'B', 8
-    b[20], b[21] = ord(tx[1]), int(tx[2:])
-    b[22:24] = (bitrate // 1000).to_bytes(2, "little")
-    b[28:32] = zlib.crc32(bytes(b[:28])).to_bytes(4, "little")
+    b[17] = len(channels)
+    for i, (pins, rate) in enumerate(channels):
+        b[20 + 8 * i: 28 + 8 * i] = _channel(pins, rate)
+    b[60:64] = zlib.crc32(bytes(b[:60])).to_bytes(4, "little")
     return bytes(b)
 
 
 def read_settings(block: bytes) -> dict | None:
     """Parse a settings block (for tests and for reading one back), or None if it isn't one."""
-    if len(block) < 32 or int.from_bytes(block[0:4], "little") != SETTINGS_MAGIC:
+    if len(block) < SETTINGS_SIZE or int.from_bytes(block[0:4], "little") != SETTINGS_MAGIC:
         return None
-    if int.from_bytes(block[28:32], "little") != zlib.crc32(block[:28]):
+    if int.from_bytes(block[60:64], "little") != zlib.crc32(block[:60]):
         return None
-    return {
-        "rx_id": int.from_bytes(block[8:12], "little"), "tx_id": int.from_bytes(block[12:16], "little"),
-        "extended": bool(block[16] & 1), "can": block[17],
-        "rx_pin": f"P{chr(block[18])}{block[19]}", "tx_pin": f"P{chr(block[20])}{block[21]}",
-        "bitrate": int.from_bytes(block[22:24], "little") * 1000,
-    }
+    chans = []
+    for i in range(min(block[17], MAX_CHANNELS)):
+        c = block[20 + 8 * i: 28 + 8 * i]
+        chans.append({"can": c[0], "rx_pin": f"P{chr(c[1])}{c[2]}", "tx_pin": f"P{chr(c[3])}{c[4]}",
+                      "bitrate": int.from_bytes(c[6:8], "little") * 1000})
+    return {"rx_id": int.from_bytes(block[8:12], "little"), "tx_id": int.from_bytes(block[12:16], "little"),
+            "extended": bool(block[16] & 1), "channels": chans}
 
 
 def install_image(bootloader_file: Path, board: Board, bitrate: int) -> Segments:
