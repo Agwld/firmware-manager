@@ -103,6 +103,8 @@ class BatchFlashDialog(Sheet):
             self.run = None
             self.close_btn.setText("Close")
             self._summarise()
+            from PySide6.QtWidgets import QApplication
+            QApplication.alert(self)   # flash the taskbar if someone switched away
             if all(v == "ok" for v in self.results.values()):   # the car is in this package's state now
                 self.state.suites.active_id = self.suite.id
                 self.state.suites_edited(f"Load {terms.set_} {self.suite.name}")

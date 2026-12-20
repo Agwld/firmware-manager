@@ -63,6 +63,8 @@ class ProgramSheet(Sheet):
         silent = not ok and getattr(self.run, "not_connected", False)
         cancelled = not ok and getattr(self.run, "cancelled", lambda: False)()
         self.run, self.ok = None, ok
+        from PySide6.QtWidgets import QApplication
+        QApplication.alert(self)   # flash the taskbar if someone switched to another window
         self.body_box.result(ok, "Done. Verified." if ok else
                              "Cancelled." if cancelled else
                              "The board didn't answer. Check it's powered, then try again." if silent else

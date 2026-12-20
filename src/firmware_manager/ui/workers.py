@@ -76,6 +76,13 @@ class FlashRun(QRunnable):
 
     # ------------------------------------------------------------------------
     def run(self) -> None:
+        keep_awake(True)   # a laptop that sleeps mid-write leaves the board in its bootloader
+        try:
+            self._run()
+        finally:
+            keep_awake(False)
+
+    def _run(self) -> None:
         started = datetime.now(timezone.utc)
         if self.tag:
             tag = self.tag
@@ -140,6 +147,21 @@ class FlashRun(QRunnable):
 class CallSignals(QObject):
     done = Signal(object)
     failed = Signal(object)  # the exception
+
+
+def keep_awake(on: bool) -> None:
+    """Stop Windows sleeping (on battery at the track) while this thread programs a board."""
+    import sys
+
+    if sys.platform != "win32":
+        return
+    try:
+        import ctypes
+
+        ES_CONTINUOUS, ES_SYSTEM_REQUIRED = 0x80000000, 0x00000001
+        ctypes.windll.kernel32.SetThreadExecutionState(ES_CONTINUOUS | (ES_SYSTEM_REQUIRED if on else 0))
+    except Exception:
+        pass
 
 
 class CallJob(QRunnable):

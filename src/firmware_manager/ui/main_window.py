@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from PySide6.QtCore import QEvent, Qt
+from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import QApplication, QFileDialog, QMainWindow, QStackedWidget, QVBoxLayout
 
 from ..config import APP_NAME, KNOWN_CAN_DEVICES, TRANSPORTS
@@ -76,6 +77,10 @@ class MainWindow(QMainWindow):
         self._batch_running = False
         state.busy = lambda: self.page.busy() or self._batch_running
         state.bus_changed.connect(self._bus_changed)
+
+        # F5 checks GitHub and syncs; Esc (or the mouse's back button) goes back to the boards
+        QShortcut(QKeySequence(Qt.Key_F5), self, self.refresh_now)
+        QShortcut(QKeySequence(Qt.Key_Escape), self, self.go_home)
 
         self._update_footer()
         state.refresh_releases()
@@ -183,6 +188,16 @@ class MainWindow(QMainWindow):
     def open_board(self, board_id: str) -> None:
         self.page.show_board(board_id)
         self.stack.setCurrentWidget(self.page)
+
+    def refresh_now(self) -> None:
+        self.state.refresh_releases(self.page.board_id if self.stack.currentWidget() is self.page else None)
+        self.state.sync()
+
+    def mousePressEvent(self, e):
+        if e.button() == Qt.BackButton:
+            self.go_home()
+            return
+        super().mousePressEvent(e)
 
     def bring_to_front(self) -> None:
         if self.isMinimized():
@@ -299,7 +314,7 @@ class MainWindow(QMainWindow):
             self.state.history.export_csv(path)
 
     def closeEvent(self, e):
-        if self.page.busy():
+        if self.state.busy():   # a single board or a whole package
             notify(self, "Programming in progress", "A board is being programmed. Wait for it to finish or cancel it first.")
             e.ignore()
             return
