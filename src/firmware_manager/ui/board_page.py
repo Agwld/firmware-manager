@@ -499,11 +499,16 @@ class BoardPage(QWidget):
         """Ask, then program in the same dialog. make_run(note) builds the FlashRun."""
         b = self.board
         cur = self.state.current(b.id)
-        warn = ""
-        if cur and release and self._older_than_board(release):
-            warn = f"This is an older build than what's on the board ({cur.tag})."
+        notes = []   # amber notes: worth a second look, not errors
+        if release and self._older_than_board(release):
+            notes.append(f"This is an older build than what's on the board ({cur.tag}).")
+        if release and release.kind == "build":
+            notes.append(f"{release.tag} isn't a tagged release.")
         elif release and release.prerelease:
-            warn = "This is a pre-release."
+            notes.append("This is a pre-release.")
+        if release is None:
+            notes.append("This is a local build, not built by GitHub.")
+        warn = "\n".join(notes)
 
         def start(note: str):
             run = make_run(note)
@@ -560,7 +565,7 @@ class BoardPage(QWidget):
             return FlashRun(b, self.state.settings, self.state.history, local_file=Path(path), build=build,
                             tag=rel.tag if rel else None)
 
-        self._program(name, None, make, ask_note=build.source == "unknown")
+        self._program(name, rel, make, ask_note=build.source == "unknown")   # rel: a file matched to a GitHub build
 
     def _show_changes(self, row: int, _col: int) -> None:
         item = self.hist.item(row, 1)

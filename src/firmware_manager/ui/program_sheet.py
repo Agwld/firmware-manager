@@ -6,7 +6,6 @@ from typing import Callable
 
 from PySide6.QtWidgets import QLabel, QLineEdit
 
-from . import theme
 from .sheet import SafetyOrLog, Sheet
 
 WIDTH = 540
@@ -22,7 +21,7 @@ class ProgramSheet(Sheet):
         self.start_run, self.run, self.ok = start, None, None
         if warn:
             w = QLabel(warn)
-            w.setStyleSheet(f"color:{theme.BAD}; font-weight:600;")
+            w.setObjectName("amberNote")   # amber: worth a second look, not an error
             self.add(w)
         self.note = None
         if ask_note:
