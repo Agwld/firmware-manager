@@ -72,8 +72,6 @@ class Board:
     connect_mode: int = 0
     image: str = ""  # file name inside user_data_dir()/images
     links: list[str] = field(default_factory=lambda: ["can", "usb"])  # how it can be flashed
-    can_pins: str = ""     # CAN-S peripheral and pins for the bootloader settings block, e.g. "CAN1 PB8/PB9"
-    can_t_pins: str = ""   # the same for CAN-T, blank if the board isn't on CAN-T
 
     def supports(self, transport: str) -> bool:
         return transport == "stlink" or transport in self.links   # every board has SWD
@@ -98,10 +96,6 @@ class Board:
         })
         if self.image:
             d["image"] = self.image
-        if self.can_pins:
-            d["can_pins"] = self.can_pins
-        if self.can_t_pins:
-            d["can_t_pins"] = self.can_t_pins
         return d
 
     def image_path(self) -> Path | None:
@@ -135,8 +129,6 @@ class Board:
             connect_mode=int(d.get("connect_mode", 0)),
             image=str(d.get("image", "") or ""),
             links=[str(x) for x in (d.get("links") or ["can", "usb"])],
-            can_pins=str(d.get("can_pins", "") or ""),
-            can_t_pins=str(d.get("can_t_pins", "") or ""),
         )
 
 

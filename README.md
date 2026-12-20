@@ -41,10 +41,10 @@ plugging in an ST-Link.
 - **Bootloaders.** A page in the header holds one OpenBLT bootloader (.elf) per chip family. Boards
   with no bootloader, or an older one, are marked on their card and page, which install it over an
   ST-Link, using the OpenOCD that ships inside the app. The ST-Link reads the chip, the
-  app picks the matching file and writes the board's CAN IDs, CAN-S pins and bitrate into a
-  settings block at the end of the bootloader (docs/bootloader-settings.md), for CAN-S and CAN-T. ST-Link is also a
+  app picks the matching file and writes the board's CAN IDs into a settings block at the end of the
+  bootloader (docs/bootloader-settings.md). The bootloader finds its CAN pins, buses and bitrates by listening. ST-Link is also a
   programming link next to CAN, USB, Serial and OTA.
-- **Add and edit boards in the app**, with a picture, GitHub repo and bootloader CAN IDs. The
+- **Add and edit boards in the app**, with a picture and GitHub repo. Bootloader CAN IDs are assigned automatically. The
   picture works best as a transparent PNG render of the board (e.g. exported from the PCB tool's 3D
   view): it is drawn borderless on the card.
 

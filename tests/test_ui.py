@@ -139,16 +139,18 @@ def test_mode_switch(window):
     assert theme.P.name == "dark"
 
 
-def test_board_dialog_slot_picker(window):
+def test_board_dialog_assigns_can_ids_itself(window):
+    from firmware_manager.config import can_pair_for_node
     from firmware_manager.ui.dialogs import BoardDialog
 
     dlg = BoardDialog(None, list(window.state.boards), window)
-    assert dlg.slot.currentData() == 2  # first free slot
-    assert "VCU" in dlg.slot.itemText(0)
-    assert not dlg.slot.model().item(0).isEnabled()  # taken slots can't be picked
-    assert dlg.tx.isHidden()  # custom ids only shown for "Custom ids"
-    dlg.slot.setCurrentIndex(dlg.slot.findData(5))
-    assert (dlg.tx.value(), dlg.rx.value()) == (0x7EF, 0x7F0)
+    assert not hasattr(dlg, "slot") and not hasattr(dlg, "pins")   # nothing CAN-related to fill in
+    dlg.name.setText("Pedal box")
+    dlg.repo.setText("sufst/pedal-box")
+    dlg._save()
+    used = {(b.can.tx_id, b.can.rx_id) for b in window.state.boards}
+    assert (dlg.result_board.can.tx_id, dlg.result_board.can.rx_id) not in used
+    assert (dlg.result_board.can.tx_id, dlg.result_board.can.rx_id) == can_pair_for_node(2)
 
 
 def test_settings_only_show_fields_for_the_link(window):
@@ -1050,23 +1052,6 @@ def test_board_without_a_bootloader_is_flagged_and_installs(window, qtbot, tmp_p
     page.reload()
     assert page.bl_lbl.text() == "Older bootloader than openblt_f7_v2.elf."
     assert window.home.tiles["vcu"].chip() == ("Bootloader out of date", "local")
-
-
-def test_install_refused_without_pins(window, qtbot, tmp_path, monkeypatch):
-    from firmware_manager.bootloaders import Bootloader, BootloaderStore
-
-    st = window.state
-    st.bootloaders = BootloaderStore(tmp_path / "bl.json")
-    st.bootloaders.put(Bootloader(0x449, "openblt_f7.elf", "f00d"))
-    st.board("vcu").can_pins = ""
-    window.open_board("vcu")
-    sheets = []
-    monkeypatch.setattr("firmware_manager.ui.board_page.ProgramSheet.exec",
-                        lambda self: sheets.append(self) or self._go())
-    window.page._install_bootloader()
-    qtbot.waitUntil(lambda: window.page.run is None, timeout=5000)
-    assert sheets[0].body_box.phase.text().startswith("Not started: CAN-S pins for VCU aren't set")
-    assert st.history.last_bootloader("vcu") is None
 
 
 def test_stlink_link_warns_when_a_build_replaces_the_bootloader(window, tmp_path, monkeypatch):

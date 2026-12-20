@@ -19,8 +19,8 @@ from PySide6.QtWidgets import (
 )
 
 from ..config import (
-    CAN_ID_LAST, LINK_NAMES, CAN_NODE_COUNT, KNOWN_CAN_DEVICES, Board, CanIds, Settings, can_pair_for_node, images_dir,
-    node_of, user_data_dir, validate_boards,
+    CAN_ID_LAST, LINK_NAMES, KNOWN_CAN_DEVICES, Board, CanIds, Settings, can_pair_for_node, images_dir,
+    user_data_dir, validate_boards,
 )
 from ..suites import IGNORE, IMAGE, Suite
 from . import terms, theme
@@ -41,14 +41,6 @@ def _combo(pairs, current) -> QComboBox:
         c.addItem(label, key)
     c.setCurrentIndex(max(0, c.findData(current)))
     return c
-
-
-class HexSpin(QSpinBox):
-    def __init__(self, maximum=0x1FFFFFFF):
-        super().__init__()
-        self.setRange(0, maximum)
-        self.setDisplayIntegerBase(16)
-        self.setPrefix("0x")
 
 
 def _made(iso: str) -> str:
@@ -517,26 +509,6 @@ class BoardDialog(Sheet):
         self.add(main)
 
         flash = Section("Programming")
-        self.slot = QComboBox()
-        taken = {node_of(o.can.tx_id, o.can.rx_id): o.name for o in others}
-        model = self.slot.model()
-        for n in range(CAN_NODE_COUNT):
-            tx, rx = can_pair_for_node(n)
-            owner = taken.get(n)
-            self.slot.addItem(f"0x{tx:X} / 0x{rx:X}" + (f"   ·   used by {owner}" if owner else ""), n)
-            if owner:
-                model.item(self.slot.count() - 1).setEnabled(False)
-        self.slot.addItem("Custom IDs", -1)
-        cur = node_of(b.can.tx_id, b.can.rx_id)
-        self.slot.setCurrentIndex(self.slot.findData(cur if cur is not None else -1))
-        self.slot.currentIndexChanged.connect(self._slot_changed)
-        flash.row("slot", "Bootloader CAN IDs", self.slot, "Written to the bootloader when it is installed.")
-        self.tx = flash.row("tx", "PC → board ID", HexSpin())
-        self.tx.setValue(b.can.tx_id)
-        self.rx = flash.row("rx", "Board → PC ID", HexSpin())
-        self.rx.setValue(b.can.rx_id)
-        self.ext = flash.row("ext", "", QCheckBox("29-bit IDs"))
-        self.ext.setChecked(b.can.extended)
         also = QWidget()
         ah = QHBoxLayout(also)
         ah.setContentsMargins(0, 0, 0, 0)
@@ -551,20 +523,6 @@ class BoardDialog(Sheet):
             ah.addWidget(cb)
         ah.addStretch()
         flash.row("also", "Also programmed over", also)
-        from ..bootloaders import CAN_PINS
-        self.pins = QComboBox()
-        self.pins.addItem("Not set", "")
-        for periph, rx, tx in CAN_PINS:
-            self.pins.addItem(f"{periph}  ·  RX {rx}, TX {tx}", f"{periph} {rx}/{tx}")
-        self.pins.setCurrentIndex(max(0, self.pins.findData(b.can_pins)))
-        flash.row("pins", "CAN-S pins", self.pins, "Written to the bootloader when it is installed.")
-        self.t_pins = QComboBox()
-        self.t_pins.addItem("Not on CAN-T", "")
-        for periph, rx, tx in CAN_PINS:
-            self.t_pins.addItem(f"{periph}  ·  RX {rx}, TX {tx}", f"{periph} {rx}/{tx}")
-        self.t_pins.setCurrentIndex(max(0, self.t_pins.findData(b.can_t_pins)))
-        flash.row("tpins", "CAN-T pins", self.t_pins, "The bootloader listens on CAN-S and CAN-T, "
-                  "so the board can be programmed from either bus.")
         self.flash_section = flash
         self.add(flash)
 
@@ -576,31 +534,16 @@ class BoardDialog(Sheet):
         self.button("Cancel", self.reject)
         self.button("Save" if board else "Add board", self._save, primary=True)
         self._set_image(self.image)
-        self._slot_changed()
-        # room for the custom ID rows, so picking "Custom" doesn't resize the window
-        self.settle([lambda: [self.flash_section.show_row(k, True) for k in ("tx", "rx", "ext")],
-                     self._slot_changed])
 
     @staticmethod
     def _suggest_new(others: list[Board]) -> Board:
-        """Next free node on the bootloader CAN ID scheme (CMD 0x7E5 + 2n, RESP CMD + 1)."""
+        """A new board gets the next free bootloader CAN ID pair automatically. Next free node on the bootloader CAN ID scheme (CMD 0x7E5 + 2n, RESP CMD + 1)."""
         used = {o.can.tx_id for o in others} | {o.can.rx_id for o in others}
         n = 0
         while any(i in used for i in can_pair_for_node(n)) and can_pair_for_node(n)[1] <= CAN_ID_LAST:
             n += 1
         tx, rx = can_pair_for_node(n)
         return Board(id="", name="", repo="", can=CanIds(tx, rx, False), connect_mode=0)
-
-    def _slot_changed(self) -> None:
-        n = self.slot.currentData()
-        custom = n is None or n < 0
-        for key in ("tx", "rx", "ext"):
-            self.flash_section.show_row(key, custom)
-        if not custom:
-            tx, rx = can_pair_for_node(n)
-            self.tx.setValue(tx)
-            self.rx.setValue(rx)
-            self.ext.setChecked(False)
 
     def _set_image(self, name: str) -> None:
         self.image = name
@@ -631,20 +574,18 @@ class BoardDialog(Sheet):
         if not name or not bid or "/" not in repo:
             notify(self, "Missing details", "Name and GitHub repo (owner/name) required.")
             return
+        b_can = self.fixed.can
+        if any(o.can.tx_id in (b_can.tx_id, b_can.rx_id) or o.can.rx_id in (b_can.tx_id, b_can.rx_id)
+               for o in self.others):
+            b_can = self._suggest_new(self.others).can   # clash (e.g. a board added on another PC): reassign
         links = ["can"] + [k for k, cb in (("usb", self.usb), ("rs232", self.serial), ("net", self.net))
                            if cb.isChecked()]
         board = Board(
             id=bid, name=name, repo=repo, description=self.desc.text().strip(),
             asset=self.fixed.asset or "*.srec", mcu=self.fixed.mcu, color=self.color,
-            can=CanIds(self.tx.value(), self.rx.value(), self.ext.isChecked()),
+            can=b_can,   # assigned automatically, never edited
             connect_mode=self.fixed.connect_mode, image=self.image, links=links,
-            can_pins=self.pins.currentData() or "",
-            can_t_pins=self.t_pins.currentData() or "",
         )
-        s_p, t_p = board.can_pins.split(" ")[0], board.can_t_pins.split(" ")[0]
-        if board.can_t_pins and s_p == t_p:
-            notify(self, "Same CAN peripheral", f"CAN-S and CAN-T can't both use {s_p}.")
-            return
         try:
             validate_boards(self.others + [board])
         except ValueError as exc:

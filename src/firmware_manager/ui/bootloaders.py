@@ -1,5 +1,5 @@
 """Bootloaders page: one bootloader file per chip family, and installing it on boards over an
-ST-Link. The app writes each board's CAN IDs and pins into the bootloader's settings block."""
+ST-Link. The app writes each board's CAN IDs into the bootloader's settings block."""
 
 from __future__ import annotations
 

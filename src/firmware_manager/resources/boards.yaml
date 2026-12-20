@@ -18,7 +18,6 @@
 #   can.extended  true for 29-bit ids
 #   connect_mode  XCP CONNECT mode byte (0 unless the bootloader expects otherwise)
 #   links         ways this board can be flashed: can, usb, rs232, net (ST-Link always works)
-#   can_pins      CAN-S peripheral and RX/TX pins, written to the bootloader settings block
 #
 # Each board MUST have its own CMD/RESP pair, otherwise two bootloaders on the same bus
 # would both answer. CAN-S has a pool of 13 slots that boards claim: slot n uses
@@ -36,7 +35,6 @@ boards:
     can_slot: 0   # CMD 0x7E5 / RESP 0x7E6
     connect_mode: 0
     links: [can, usb]
-    can_pins: CAN1 PB8/PB9
 
   - id: dash
     name: Dashboard
@@ -48,4 +46,3 @@ boards:
     can_slot: 1   # CMD 0x7E7 / RESP 0x7E8
     connect_mode: 0
     links: [can, usb]   # USB via OTG HS in FS mode, not yet confirmed
-    can_pins: CAN1 PA11/PA12

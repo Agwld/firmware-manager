@@ -228,7 +228,7 @@ class BootloaderRun(QRunnable):
             keep_awake(False)
 
     def _run(self) -> None:
-        from ..bootloaders import FAMILIES, install_image, settings_block
+        from ..bootloaders import FAMILIES, install_image
         from ..github import cache_dir
         from ..image import ImageError, write_srec
 
@@ -236,11 +236,6 @@ class BootloaderRun(QRunnable):
         tag, asset, sha = "bootloader:?", "", ""
         simulated = self.settings.backend == "simulated"
         try:
-            try:
-                settings_block(self.board, self.settings.can_bitrate)   # pins set? checked before connecting
-            except ValueError as exc:
-                self.untouched = True
-                raise FlashError(str(exc))
             if simulated:
                 from ..flasher.simulated import SimulatedFlasher
                 dev = 0x449
@@ -261,7 +256,7 @@ class BootloaderRun(QRunnable):
             self.log(f"Fetching {bl.file}…")
             src = self.fetch(bl.image)
             try:
-                segs = install_image(src, self.board, self.settings.can_bitrate)
+                segs = install_image(src, self.board)
             except (ImageError, ValueError) as exc:
                 self.untouched = True
                 raise FlashError(str(exc))
@@ -270,8 +265,7 @@ class BootloaderRun(QRunnable):
             image = write_srec(segs, out / f"bootloader-{self.board.id}.srec")
             sha = sha256_file(image)
             self.log(f"Settings block: CMD 0x{self.board.can.tx_id:X}, RESP 0x{self.board.can.rx_id:X}, "
-                     f"CAN-S {self.board.can_pins} at {self.settings.can_bitrate // 1000} kbit/s"
-                     + (f", CAN-T {self.board.can_t_pins} at auto bitrate" if self.board.can_t_pins else ""))
+                     "CAN pins and bitrate detected by the bootloader")
             if simulated:
                 SimulatedFlasher().flash(FlashJob(self.board, image, self.settings), self)
             else:

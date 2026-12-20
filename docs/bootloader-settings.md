@@ -1,17 +1,15 @@
 # Bootloader settings block
 
 The app installs one OpenBLT bootloader build per chip family, for example one for every
-STM32F746 board. What differs between boards is written by the firmware manager into a
-64-byte settings block when it installs the bootloader over an ST-Link. The block holds:
+STM32F746 board. Nothing about a board is set by hand:
 
-- the board's CAN IDs, from its "Bootloader CAN IDs" in the app;
-- each CAN bus the board is on (CAN-S, and CAN-T if it has one), with the peripheral and pins
-  from "CAN-S pins" and "CAN-T pins" in Edit board;
-- the bitrate of each bus. CAN-S uses the bus bitrate in Settings. CAN-T is 1 Mbit/s until
-  that is confirmed.
-
-The bootloader listens on every bus in the block, so a board can be programmed from either
-bus.
+- **CAN IDs.** The app gives each board a free bootloader ID pair when the board is added
+  (CMD 0x7E5 + 2n, RESP CMD + 1) and writes it into a 64-byte settings block when it installs
+  the bootloader over an ST-Link. This is the only thing that has to differ per board, and
+  the bootloader has no way to choose it alone without two boards clashing.
+- **CAN pins and buses.** The bootloader finds them itself by listening (see below). A board
+  on both CAN-S and CAN-T is found on both, so it can be programmed from either bus.
+- **Bitrates.** Detected the same way, per bus.
 
 ## Where
 
@@ -27,30 +25,42 @@ All values are little-endian.
 | Offset | Size | Field | Notes |
 | --- | --- | --- | --- |
 | 0 | 4 | magic | `0x4C424653` ("SFBL" in memory) |
-| 4 | 2 | version | 1 |
+| 4 | 2 | version | 2 |
 | 6 | 2 | size | 64 |
 | 8 | 4 | rx_id | ID the bootloader receives on (PC → board, OpenBLT `BOOT_COM_CAN_RX_MSG_ID`), for example 0x7E5 |
 | 12 | 4 | tx_id | ID the bootloader answers on (board → PC, `BOOT_COM_CAN_TX_MSG_ID`), for example 0x7E6 |
 | 16 | 1 | flags | bit 0: 29-bit IDs |
-| 17 | 1 | channels | number of CAN channels that follow (1 to 3); the first is CAN-S |
-| 18 | 2 | reserved | 0 |
-| 20 | 8 × n | channel | see below, one per bus |
-| 44 | 16 | reserved | 0 |
+| 17 | 43 | reserved | 0 |
 | 60 | 4 | crc32 | zlib/IEEE CRC-32 of bytes 0 to 59 |
 
-Each channel takes 8 bytes:
+## Bootloader side (not done: firmware work)
 
-| Offset | Size | Field | Notes |
-| --- | --- | --- | --- |
-| 0 | 1 | can | 1 = CAN1, 2 = CAN2, 3 = CAN3 |
-| 1 | 1 | rx_port | ASCII port letter, for example `'B'` |
-| 2 | 1 | rx_pin | pin number, for example 8 |
-| 3 | 1 | tx_port | |
-| 4 | 1 | tx_pin | |
-| 5 | 1 | reserved | 0 |
-| 6 | 2 | bitrate_kbps | for example 1000; 0 = detect automatically (see below) |
+1. At start-up, read the 64 bytes at 0x08007FC0. If the magic, version and CRC are valid,
+   accept on `rx_id` and answer on `tx_id` in place of the compiled-in IDs. If not, keep the
+   compiled-in IDs, so a board that never got a block still works.
+2. Find the buses (below), then poll every bus that was found. Stock OpenBLT has one CAN
+   channel (`BOOT_COM_CAN_CHANNEL_INDEX`), so the port's `can.c` has to poll several. Answer
+   on the bus the CONNECT came in on and stay on it for the rest of the session.
 
-The app offers these pin sets (STM32F7):
+### Finding pins, buses and bitrates
+
+Everything here is passive: the bootloader never transmits and never ACKs until it has
+locked onto a bus, so a wrong guess can't disturb a running car.
+
+1. For each CAN peripheral the chip has (CAN1, CAN2, CAN3 on F76x/F77x), run its probe in
+   parallel with the others. CAN2 needs the CAN1 clock on, since it shares CAN1's filters.
+2. Set the peripheral to silent mode (`CAN_BTR.SILM = 1`). In silent mode the TX pin isn't
+   needed, so leave every TX candidate as a plain input (high impedance).
+3. For each RX pin option of that peripheral, set only that pin to its CAN alternate function
+   (input), and try 1000, 500, 250 and 125 kbit/s, about 50 ms each. Watch FIFO 0 and the
+   error counters (`CAN_ESR.REC`, `LEC`).
+4. The first pin and rate that receive a frame with no new errors win. Only then set the
+   paired TX pin to its alternate function, clear `SILM`, and run that bus normally.
+5. If a peripheral finds nothing, keep cycling while the bootloader waits, so a CONNECT sent
+   later still gets through.
+
+RX pin options and their paired TX pins (STM32F7; the alternate function numbers come from
+the chip's datasheet):
 
 | Peripheral | RX | TX |
 | --- | --- | --- |
@@ -62,38 +72,17 @@ The app offers these pin sets (STM32F7):
 | CAN3 (F76x/F77x) | PA8 | PA15 |
 | CAN3 (F76x/F77x) | PB3 | PB4 |
 
-The alternate function number for each pin comes from the chip's datasheet. The VCU's CAN-S
-is CAN1 PB8/PB9, and the dash's is CAN1 PA11/PA12. The app refuses a board whose CAN-S and
-CAN-T are on the same peripheral.
+The VCU's CAN-S is CAN1 PB8/PB9 and the dash's is CAN1 PA11/PA12, so both are covered.
 
-## Bootloader side (not done: firmware work)
+Limits:
 
-1. At start-up, read the 64 bytes at 0x08007FC0.
-2. If the magic, version and CRC are all valid, use the block's settings:
-   - Set up every listed channel: GPIO alternate function, CAN peripheral and bitrate.
-   - A channel with bitrate 0 detects its bitrate. The app writes 0 for CAN-T (500 kbit/s
-     today) and the Settings bus bitrate for CAN-S.
-   - Accept on `rx_id` and answer on `tx_id`, in place of `BOOT_COM_CAN_RX_MSG_ID`,
-     `BOOT_COM_CAN_TX_MSG_ID`, `BOOT_COM_CAN_BAUDRATE` and the fixed pin setup.
-3. Stock OpenBLT has one CAN channel (`BOOT_COM_CAN_CHANNEL_INDEX`), so the CAN driver
-   (`can.c` in the port) has to poll every listed channel. It answers on the channel the
-   CONNECT came in on, and stays on that channel for the rest of the session.
-4. If the block is missing or invalid, keep the compiled-in values, so a board that never
-   got a block still works.
-
-### Bitrate detection (bitrate_kbps = 0)
-
-1. Put the peripheral in silent (listen-only) mode, so it never drives the bus or ACKs:
-   `CAN_BTR.SILM = 1`. A wrong guess can't disturb a running car.
-2. Try 1000, 500, 250 and 125 kbit/s in turn. At each rate, wait up to 50 ms and watch
-   the error counters (`CAN_ESR.REC`, `LEC`) and FIFO 0.
-3. Take the first rate that receives a frame with no new errors. Clear `SILM` and run the
-   channel normally at that rate.
-4. If no rate works (bus silent), keep cycling through the rates while the bootloader
-   waits, so a CONNECT sent later still gets through.
-
-CAN-T carries traffic whenever the car is on, so detection finishes within a few
-frames. On a quiet bus the PC's repeated CONNECT frames are enough.
+- Detection needs frames on the bus. On the car there is always traffic. On a bench with only
+  the laptop, the PC's repeated CONNECT frames are enough.
+- A board wired with RX and TX from different rows (for example RX PA11 with TX PB9) isn't
+  covered, because finding its TX pin would mean driving pins blindly. No SUFST board does
+  this today. If one ever does, the probe table needs that pair added.
+- Probing takes up to about 600 ms per peripheral on a quiet bus, so the bootloader's wait
+  before starting the application has to be at least that long.
 
 The block sits inside the bootloader's own sector, so programming an application over CAN
 never erases it.
