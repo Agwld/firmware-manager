@@ -798,3 +798,28 @@ def test_record_a_version_programmed_outside_the_app(window, monkeypatch):
     assert rec.transport == "external" and "ab12c" in rec.message
     page._show_tab(1)
     assert page.hist.item(0, 3).text() == "Outside the app"
+
+
+def test_board_off_when_loading_starts_is_offered_again_and_blocks_loaded(window, qtbot, srec, monkeypatch):
+    """A board that was already silent when the dialog opened is skipped, but the package isn't
+    'loaded' until it's done too: 'Try 1 again' programs it once it's on."""
+    from firmware_manager.bus import Reported
+    from firmware_manager.ui.batch import BatchFlashDialog
+
+    st = window.state
+    st.releases["dash"] = st.releases["vcu"]
+    st.answered_ever = {"vcu", "dash"}
+    st.apply_probe({"vcu": Reported(0, "v0.9.0", "", False)})   # dash answered before, silent now
+    assert st.presence("dash") == "offline"
+    s = st.suites.upsert(Suite(id="", name="Endurance", versions={"vcu": "v1.0.0", "dash": "v1.0.0"}))
+    fw = srec()
+    monkeypatch.setattr("firmware_manager.ui.workers.GitHubClient.download", lambda *a, **k: fw)
+    dlg = BatchFlashDialog(st, s, window)
+    assert dlg.status["dash"].text() == "Not connected" and len(dlg.queue) == 1
+    dlg._start()
+    qtbot.waitUntil(lambda: not dlg.busy(), timeout=30000)
+    assert dlg.results == {"vcu": "ok", "dash": "offline"} and dlg.go_btn.text() == "Try 1 again"
+    assert st.suites.active_id != s.id   # not loaded yet
+    dlg.go_btn.click()
+    qtbot.waitUntil(lambda: not dlg.busy() and dlg.results.get("dash") == "ok", timeout=30000)
+    assert dlg.go_btn.text() == "Done" and st.suites.active_id == s.id

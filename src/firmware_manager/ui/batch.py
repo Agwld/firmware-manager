@@ -25,6 +25,8 @@ class BatchFlashDialog(Sheet):
         self.queue: list[tuple] = []   # (board, entry, release, asset)
         self.results: dict[str, str] = {}
         self.items: dict[str, tuple] = {}   # board_id -> its queue entry, for "Try again"
+        self.skipped: list[str] = []          # off when the dialog opened: left for "Try again"
+        self.started = False
 
         box = Section()
         grid = box.grid
@@ -59,6 +61,10 @@ class BatchFlashDialog(Sheet):
                        "Build not found" if not rel else "No firmware file" if not asset else "")
             if not problem and not (state.settings.backend == "simulated" or b.supports(state.settings.transport)):
                 problem = "Can't use this link"
+            if problem == "Not connected" and (local or asset) and (
+                    state.settings.backend == "simulated" or b.supports(state.settings.transport)):
+                self.items[bid] = (b, entry, rel, asset)   # it can be tried once it's powered
+                self.skipped.append(bid)
             if problem:
                 st.setText(problem)
                 quiet = problem in ("Not connected", "Already on it")
@@ -84,15 +90,26 @@ class BatchFlashDialog(Sheet):
         self.go_btn = self.button(f"Program {n} board{'s' if n != 1 else ''}" if n else "Already loaded",
                                   self._start, primary=True)
         self.go_btn.setEnabled(bool(self.queue))
+        if not n and self.skipped:   # only boards that are off differ: try them when they're on
+            self._begin_results()
+            self._summarise()
+
+    def _begin_results(self) -> None:
+        self.started = True
+        for bid in self.skipped:   # not loaded until they've been programmed too
+            self.results[bid] = "offline"
 
     def _start(self) -> None:
-        if self.results:   # "Try N again": only the boards that didn't make it
+        if not self.started:
+            self._begin_results()
+        else:   # "Try N again": only the boards that didn't make it
             self.queue = [self.items[bid] for bid, r in self.results.items() if r != "ok"]
             for b, *_ in self.queue:
                 self.results.pop(b.id, None)
                 self.status[b.id].setText("Waiting")
                 self.status[b.id].setStyleSheet(f"color:{theme.P.muted}")
                 self.bars[b.id].setValue(0)
+                self.bars[b.id].show()
         self.box.begin()
         self.go_btn.setEnabled(False)
         self.close_btn.setText("Stop")
