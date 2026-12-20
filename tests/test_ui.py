@@ -1069,3 +1069,15 @@ def test_stlink_link_warns_when_a_build_replaces_the_bootloader(window, tmp_path
     window.page._flash_local(fw)
     assert seen["extra"][0].startswith("Starts at 0x08000000: replaces the bootloader")
     assert window.state.board("vcu").supports("stlink")
+
+
+def test_remove_board_only_in_developer_settings(window):
+    from firmware_manager.ui.dialogs import BoardDialog
+
+    b = window.state.board("vcu")
+    others = [o for o in window.state.boards if o.id != "vcu"]
+    from PySide6.QtWidgets import QPushButton
+
+    texts = lambda d: [x.text() for x in d.findChildren(QPushButton)]
+    assert "Remove board" not in texts(BoardDialog(b, others, window))
+    assert "Remove board" in texts(BoardDialog(b, others, window, can_remove=True))

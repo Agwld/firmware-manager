@@ -463,7 +463,7 @@ class Thumb(QWidget):
 class BoardDialog(Sheet):
     """Add or edit one board. `others` are the remaining boards, for clash checks."""
 
-    def __init__(self, board: Board | None, others: list[Board], parent=None):
+    def __init__(self, board: Board | None, others: list[Board], parent=None, can_remove: bool = False):
         super().__init__("Edit board" if board else "Add board", parent=parent, width=560)
         self.others = others
         self.original = board
@@ -529,7 +529,7 @@ class BoardDialog(Sheet):
         # Fixed per board and not worth showing: id (made from the name), release file, MCU, connect mode.
         self.fixed = b
 
-        if board:
+        if board and can_remove:   # developer settings only
             self.button("Remove board", self._remove, danger=True, left=True)
         self.button("Cancel", self.reject)
         self.button("Save" if board else "Add board", self._save, primary=True)

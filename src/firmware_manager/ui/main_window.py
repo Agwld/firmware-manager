@@ -382,7 +382,7 @@ class MainWindow(QMainWindow):
         if not board:
             return
         others = [b for b in self.state.boards if b.id != board_id]
-        dlg = BoardDialog(board, others, self)
+        dlg = BoardDialog(board, others, self, can_remove=self.state.settings.developer)
         if not dlg.exec():
             return
         if dlg.deleted:
