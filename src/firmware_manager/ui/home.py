@@ -792,6 +792,7 @@ class HomePage(QWidget):
     open_board = Signal(str)
     add_board = Signal()
     edit_board = Signal(str)
+    program_build = Signal(str)   # program the newest build in the board's workspace
     manage_suites = Signal()
     plan_suite = Signal()
     load_suite = Signal(str)
@@ -877,10 +878,14 @@ class HomePage(QWidget):
         from PySide6.QtGui import QCursor
 
         m = QMenu(self)
+        from ..localbuild import latest_build
+
         m.addAction("Open", lambda: self.open_board.emit(board_id))
+        if latest_build(self.state.settings.workspaces.get(board_id)):
+            m.addAction("Program your build", lambda: self.program_build.emit(board_id))
         m.addAction("Edit board…", lambda: self.edit_board.emit(board_id))
         m.addSeparator()
-        m.addAction("Check for new releases", lambda: self.state.refresh_releases(board_id))
+        m.addAction("Check GitHub for new builds", lambda: self.state.refresh_releases(board_id))
         theme.round_menu(m)
         m.exec(QCursor.pos())
 

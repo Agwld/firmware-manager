@@ -823,3 +823,15 @@ def test_board_off_when_loading_starts_is_offered_again_and_blocks_loaded(window
     dlg.go_btn.click()
     qtbot.waitUntil(lambda: not dlg.busy() and dlg.results.get("dash") == "ok", timeout=30000)
     assert dlg.go_btn.text() == "Done" and st.suites.active_id == s.id
+
+
+def test_program_your_build_from_the_board_tile(window, tmp_path, srec, monkeypatch):
+    ws = tmp_path / "vcu"
+    (ws / "build").mkdir(parents=True)
+    fw = ws / "build" / "VCU.srec"
+    fw.write_text(srec().read_text())
+    window.state.settings.workspaces["vcu"] = str(ws)
+    seen = []
+    monkeypatch.setattr(window.page, "_flash_local", lambda path=None: seen.append(path))
+    window.home.program_build.emit("vcu")
+    assert window.page.board_id == "vcu" and seen == [fw]

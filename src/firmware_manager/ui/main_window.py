@@ -61,6 +61,7 @@ class MainWindow(QMainWindow):
         self.home.open_board.connect(self.open_board)
         self.home.add_board.connect(self.add_board)
         self.home.edit_board.connect(self.edit_board)
+        self.home.program_build.connect(self.program_build)
         self.home.manage_suites.connect(self.open_packages)
         self.home.open_history.connect(self.open_history)
         self.home.plan_suite.connect(self.plan_package)
@@ -188,6 +189,11 @@ class MainWindow(QMainWindow):
     def open_board(self, board_id: str) -> None:
         self.page.show_board(board_id)
         self.stack.setCurrentWidget(self.page)
+
+    def program_build(self, board_id: str) -> None:
+        self.open_board(board_id)
+        if self.page.ws_build:
+            self.page._flash_local(self.page.ws_build)
 
     def refresh_now(self) -> None:
         self.state.refresh_releases(self.page.board_id if self.stack.currentWidget() is self.page else None)
