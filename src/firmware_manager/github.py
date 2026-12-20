@@ -175,7 +175,7 @@ class GitHubClient:
             raise GitHubError(f"GitHub returned {resp.status_code}: {resp.text[:200]}")
         return resp.json()
 
-    def list_builds(self, repo: str, workflow: str = BUILD_WORKFLOW, pages: int = 3) -> list[Release]:
+    def list_builds(self, repo: str, workflow: str = BUILD_WORKFLOW, pages: int = 5) -> list[Release]:
         """CI builds of every commit, plus commits whose build failed or is still going (see
         parse_builds). Every workflow's runs are read so failed tests or checks show too.
         [] if the repo has no such workflow yet."""
@@ -209,6 +209,7 @@ class GitHubClient:
         resp = self.session.post(f"{API}/repos/{repo}/releases", timeout=self.timeout, json={
             "tag_name": tag, "target_commitish": build.commit, "name": tag,
             "body": build.message, "prerelease": False,
+            "generate_release_notes": True,   # GitHub adds what changed since the last release
         })
         if resp.status_code == 422:
             raise GitHubError(f"{tag} already exists in {repo}. Pick another name.")

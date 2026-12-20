@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from PySide6.QtCore import QRectF, Qt, QUrl, Signal
+from PySide6.QtCore import QRectF, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QColor, QDesktopServices, QGuiApplication, QPainter
 from PySide6.QtWidgets import (
     QAbstractItemView, QComboBox, QDialog, QMenu, QFileDialog, QFrame, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QPlainTextEdit,
@@ -832,6 +832,8 @@ class BoardPage(QWidget):
         self.state.history_changed.emit(board_id)
         self.state.message.emit(msg)
         self.state.sync()  # share the result with the team
+        if ok:   # ask the board what it runs now, once it has booted, rather than in up to 10 s
+            QTimer.singleShot(2000, self.state.probe)
 
     def _go_back(self) -> None:
         if self.run:
