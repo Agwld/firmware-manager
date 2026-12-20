@@ -709,8 +709,8 @@ class SuitesDialog(Sheet):
             sp = make.sizePolicy()
             sp.setRetainSizeWhenHidden(True)   # Edit and Delete stay put when a package becomes active
             make.setSizePolicy(sp)
-            make.setVisible(not active)
             h.addWidget(make)
+            make.setVisible(not active)   # after it's in the row: shown on its own it'd be a window
             h.addWidget(_link_button("Edit", lambda _c=False, sid=s.id: self._edit(sid)))
             h.addWidget(_link_button("Delete", lambda _c=False, sid=s.id: self._delete(sid)))
             lay.addWidget(info, i, 0)

@@ -359,3 +359,31 @@ def test_package_still_matches_after_the_build_is_tagged(window):
     st.releases["vcu"] = [replace(build, tag="v2.1", kind="release")]   # tagged later
     assert st.version_on_car("vcu") == "v2.1"
     assert st.suite_match("vcu") == ("v2.1", True)
+
+
+def test_no_stray_windows_when_dialogs_open(window, qtbot):
+    """Nothing but the sheet itself may appear as a window: a label shown before it was put in
+    the sheet flashed up as a bare window on Windows."""
+    from PySide6.QtCore import QEvent, QObject, QTimer
+    from PySide6.QtWidgets import QApplication
+
+    shown = []
+
+    class Spy(QObject):
+        def eventFilter(self, o, e):
+            if e.type() == QEvent.Show and o.isWidgetType() and o.isWindow():
+                shown.append(type(o).__name__)
+            return False
+
+    spy = Spy()
+    app = QApplication.instance()
+    app.installEventFilter(spy)
+    try:
+        for open_ in (window.open_packages, window.open_history):
+            shown.clear()
+            QTimer.singleShot(50, lambda: [w.reject() for w in app.topLevelWidgets()
+                                           if w.isVisible() and w is not window and hasattr(w, "reject")])
+            open_()
+            assert shown in (["SuitesDialog"], ["HistoryDialog"]), shown
+    finally:
+        app.removeEventFilter(spy)

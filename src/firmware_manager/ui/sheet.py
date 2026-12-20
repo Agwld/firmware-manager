@@ -211,13 +211,13 @@ class Sheet(QDialog):
         self.subtitle = QLabel(subtitle)
         self.subtitle.setObjectName("muted")
         self.subtitle.setWordWrap(True)
-        self.subtitle.setVisible(bool(subtitle))
         self.subtitle.setContentsMargins(0, 0, 10, 0)
         for lbl in (t, self.subtitle):  # word-wrapped labels need a width to size their height
             lbl.setMinimumWidth(width - 56 - (40 if lbl is t else 0))
             lbl.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)
         lay.addSpacing(4)
         lay.addWidget(self.subtitle)
+        self.subtitle.setVisible(bool(subtitle))   # only once it's inside the sheet, or it flashes up as its own window
         lay.addSpacing(16)
 
         self.body = QVBoxLayout()
