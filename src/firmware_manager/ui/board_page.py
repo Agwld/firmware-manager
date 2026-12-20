@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..config import KNOWN_CAN_DEVICES, TRANSPORTS
-from ..github import GitHubClient, Release
+from ..github import BUILD_FAILED, CHECKS_FAILED, CHECKS_RUNNING, CHECKS_TEXT, GitHubClient, Release
 from ..image import ImageError
 from ..localbuild import LocalBuild, inspect
 from ..status import latest_release
@@ -27,6 +27,14 @@ from .workers import FlashRun
 
 def _label_of(pairs, key):
     return dict(pairs).get(key, key)
+
+
+CHECKS_TIP = {   # why a commit is marked, shown on hover and on the Tag button
+    BUILD_FAILED: "GitHub couldn't build this commit, so there's nothing to program.",
+    "building": "GitHub is still building this commit.",
+    CHECKS_FAILED: "This commit built, but a check on GitHub failed.",
+    "checks_running": "This commit built; checks on GitHub are still running.",
+}
 
 
 def _when_col(r) -> str:
@@ -360,7 +368,9 @@ class BoardPage(QWidget):
             pk = in_pkgs.get(r.commit or r.tag)
             if pk:
                 tags.append(f"In {pk[0]}" + (f" +{len(pk) - 1}" if len(pk) > 1 else ""))
-            if not asset:
+            if r.checks:
+                tags.insert(0, CHECKS_TEXT[r.checks])
+            elif not asset:
                 tags.append("No file")
             title = r.tag if r.name in ("", r.tag) else f"{r.tag}   {r.name}"
             items = [
@@ -375,7 +385,8 @@ class BoardPage(QWidget):
             items[0].setFont(f)
             for it in items[1:]:
                 it.setForeground(QColor(theme.P.muted))
-            items[3].setForeground(QColor(theme.accent_text()))
+            items[3].setForeground(QColor(theme.BAD if r.checks in (BUILD_FAILED, CHECKS_FAILED)
+                                          else theme.accent_text()))
             if r.kind == "build":
                 tip = r.tooltip
             else:
@@ -384,8 +395,10 @@ class BoardPage(QWidget):
                        + (", ".join(a.name for a in r.assets) or "none"))
             for it in items:
                 it.setToolTip(tip)
+            if r.checks:
+                tip = CHECKS_TIP[r.checks] + "\n" + tip
             if not asset:
-                for it in items:
+                for it in items[:3]:
                     it.setForeground(QColor(theme.P.line))
             for c, it in enumerate(items):
                 self.table.setItem(row, c, it)
@@ -459,9 +472,13 @@ class BoardPage(QWidget):
             self.flash_btn.setText("Program")
         self.local_btn.setEnabled(not busy)
         self.tag_btn.setVisible(bool(r and r.kind == "build"))
-        self.tag_btn.setEnabled(not busy and bool(self.state.settings.github_token))
-        self.tag_btn.setToolTip("Give this build a name like v2.1 and publish it as a release on GitHub"
-                                if self.state.settings.github_token else "Sign in to GitHub in Settings first")
+        signed_in = bool(self.state.settings.github_token)
+        self.tag_btn.setEnabled(not busy and signed_in and bool(r and r.taggable))
+        if r and r.kind == "build" and not r.taggable:
+            self.tag_btn.setToolTip(CHECKS_TIP[r.checks] + " Only builds that pass every check can be tagged.")
+        else:
+            self.tag_btn.setToolTip("Give this build a name like v2.1 and publish it as a release on GitHub"
+                                    if signed_in else "Sign in to GitHub in Settings first")
         self.refresh_btn.setEnabled(not busy)
 
     def _open_code(self) -> None:
@@ -502,6 +519,10 @@ class BoardPage(QWidget):
         notes = []   # amber notes: worth a second look, not errors
         if release and self._older_than_board(release):
             notes.append(f"This is an older build than what's on the board ({cur.tag}).")
+        if release and release.checks == CHECKS_FAILED:
+            notes.append("This commit failed checks on GitHub.")
+        elif release and release.checks == CHECKS_RUNNING:
+            notes.append("Checks on this commit are still running on GitHub.")
         if release and release.kind == "build":
             notes.append(f"{release.tag} isn't a tagged release.")
         elif release and release.prerelease:
@@ -589,7 +610,7 @@ class BoardPage(QWidget):
 
     def _tag_selected(self) -> None:
         r, b = self._selected_release(), self.board
-        if not r or r.kind != "build" or not b:
+        if not r or not r.taggable or not b:
             return
         sheet = Sheet(f"Tag {r.tag} as a release", parent=self, width=480)
         box = Section()

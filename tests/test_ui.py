@@ -523,3 +523,25 @@ def test_older_build_warning_uses_build_order(window):
     page = window.page
     assert not page._older_than_board(tagged)   # a hash is not "older" than v2.1 by name
     assert page._older_than_board(old)
+
+
+def test_failed_builds_show_and_only_passing_builds_can_be_tagged(window):
+    from dataclasses import replace
+
+    st = window.state
+    st.settings.github_token = "t"
+    base = st.releases["vcu"][0]
+    ok = replace(base, tag="aaaaaaa", name="", kind="build", commit="a" * 40)
+    broke = replace(base, tag="bbbbbbb", name="", kind="build", commit="b" * 40, checks="build_failed", assets=[])
+    tests_failed = replace(base, tag="ccccccc", name="", kind="build", commit="c" * 40, checks="checks_failed")
+    st.releases["vcu"] = [tests_failed, broke, ok]
+    window.open_board("vcu")
+    page = window.page
+    rows = {page.table.item(i, 0).text(): page.table.item(i, 3).text() for i in range(page.table.rowCount())}
+    assert rows["bbbbbbb"].startswith("Build failed") and rows["ccccccc"].startswith("Checks failed")
+    for row, can_tag, can_program in ((0, False, True), (1, False, False), (2, True, True)):
+        page.table.selectRow(row)
+        assert page.tag_btn.isEnabled() is can_tag
+        assert page.flash_btn.isEnabled() is can_program
+    st.history.record("vcu", "aaaaaaa", "VCU.srec", "x", "can", "simulated", True)
+    assert st.newer_builds("vcu") == 1   # the failed build doesn't count

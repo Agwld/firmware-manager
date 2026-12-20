@@ -73,7 +73,9 @@ def test_builds_named_by_commit_with_uk_date_order():
             run(5, "b" * 40, "2026-12-19T12:00:00Z")]   # rebuild of the same commit: not a new build
     arts = [{"id": 9, "name": "VCU.srec--" + "f" * 64, "workflow_run": {"id": 4}, "size_in_bytes": 10}]
     builds = parse_builds(runs, arts)
-    assert [b.tag for b in builds] == ["ddddddd", "bbbbbbb", "aaaaaaa"]
+    assert [b.tag for b in builds] == ["ddddddd", "ccccccc", "bbbbbbb", "aaaaaaa"]
+    assert builds[1].checks == "build_failed"   # a failed commit shows, marked, with nothing to program
+    builds = [b for b in builds if b.usable]
     assert [b.date_name for b in builds] == ["19/12/26-2", "19/12/26-1", "18/12/26-1"]
     newest = builds[0]
     assert newest.kind == "build" and newest.message == "msg 4" and newest.author == "Sam"
@@ -157,3 +159,23 @@ def test_history_keeps_build_and_upgrades_old_databases(tmp_path):
     h.record("vcu", "local:" + "b" * 7, "VCU.srec", "def", "can", "x", True)
     assert len(h.for_board("vcu")) == 2  # every local flash gets its own entry, newest wins
     assert h.current("vcu").sha256 == "def"
+
+
+def test_failed_and_running_commits_show_but_cant_be_tagged():
+    def run(n, sha, ok="success", path=".github/workflows/firmware.yml", wf=1, status="completed"):
+        return {"id": n, "run_number": n, "head_sha": sha, "conclusion": ok if status == "completed" else None,
+                "status": status, "path": path, "workflow_id": wf, "created_at": f"2026-12-19T1{n}:00:00Z",
+                "repository": {"full_name": "sufst/vcu"}}
+    tests = ".github/workflows/tests.yml"
+    runs = [run(1, "a" * 40), run(2, "b" * 40, "failure"), run(3, "c" * 40),
+            run(4, "c" * 40, "failure", tests, 2), run(5, "d" * 40, status="in_progress"),
+            run(6, "e" * 40), run(7, "e" * 40, status="queued", path=tests, wf=2),
+            run(8, "a" * 40, "failure", tests, 2), run(9, "a" * 40, "success", tests, 2)]   # re-run passed
+    arts = [{"id": 20 + n, "name": f"VCU.srec--{n}", "workflow_run": {"id": n}, "size_in_bytes": 1} for n in (1, 3, 6)]
+    by = {b.commit[0]: b for b in parse_builds(runs, arts)}
+    assert by["a"].checks == "" and by["a"].taggable and by["a"].usable
+    assert by["b"].checks == "build_failed" and not by["b"].assets and not by["b"].usable
+    assert by["c"].checks == "checks_failed" and by["c"].usable and not by["c"].taggable
+    assert by["d"].checks == "building" and not by["d"].usable
+    assert by["e"].checks == "checks_running" and not by["e"].taggable
+    assert [b.date_name for b in parse_builds(runs, arts)] == ["19/12/26-3", "", "19/12/26-2", "", "19/12/26-1"]

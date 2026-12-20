@@ -570,6 +570,8 @@ class AppState(QObject):
         for r in rels:   # newest first; a tag and its build are the same commit
             if r is cur or (r.commit and r.commit == cur.commit):
                 return n
+            if not r.usable:   # a failed or unfinished build isn't something to move to
+                continue
             key = r.commit or r.tag
             if key not in seen:
                 seen.add(key)

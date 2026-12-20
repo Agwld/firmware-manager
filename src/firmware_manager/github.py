@@ -16,6 +16,14 @@ from .config import user_data_dir
 API = "https://api.github.com"
 _EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 BUILD_WORKFLOW = "firmware.yml"   # the per-commit CI workflow (see docs/ci/)
+# What GitHub says about a commit (Release.checks). "" = built and every check passed.
+BUILD_FAILED = "build_failed"     # the firmware workflow failed: nothing to program
+BUILDING = "building"             # the firmware workflow hasn't finished
+CHECKS_FAILED = "checks_failed"   # it built, but another workflow (tests, lint, ...) failed
+CHECKS_RUNNING = "checks_running" # it built; other workflows are still going
+CHECKS_TEXT = {BUILD_FAILED: "Build failed", BUILDING: "Building", CHECKS_FAILED: "Checks failed",
+               CHECKS_RUNNING: "Checks running"}
+_FAILED = {"failure", "timed_out", "startup_failure", "action_required"}
 HASH_SEP = "--"                   # artifact name: "<file>--<image hash>", e.g. "VCU.srec--3fa2…"
 
 
@@ -45,6 +53,17 @@ class Release:
     branch: str = ""
     hashes: dict = field(default_factory=dict)   # file name -> image hash (see image.py), from CI
     built_at: datetime | None = None   # when CI built the commit: the list is in build order
+    checks: str = ""                   # GitHub's verdict on the commit, one of CHECKS ("" = passed or unknown)
+
+    @property
+    def usable(self) -> bool:
+        """Whether there's a build to program: not a failed or unfinished build."""
+        return self.checks not in (BUILD_FAILED, BUILDING)
+
+    @property
+    def taggable(self) -> bool:
+        """Only a commit that built and passed every check on GitHub can become a release."""
+        return self.kind == "build" and self.checks == ""
 
     @property
     def tooltip(self) -> str:
@@ -157,11 +176,13 @@ class GitHubClient:
         return resp.json()
 
     def list_builds(self, repo: str, workflow: str = BUILD_WORKFLOW, pages: int = 3) -> list[Release]:
-        """CI builds of every commit (see parse_builds). [] if the repo has no such workflow yet."""
+        """CI builds of every commit, plus commits whose build failed or is still going (see
+        parse_builds). Every workflow's runs are read so failed tests or checks show too.
+        [] if the repo has no such workflow yet."""
         runs, complete = [], True
         for page in range(1, pages + 1):
-            resp = self.session.get(f"{API}/repos/{repo}/actions/workflows/{workflow}/runs"
-                                    f"?status=success&per_page=100&page={page}", timeout=self.timeout)
+            resp = self.session.get(f"{API}/repos/{repo}/actions/runs?per_page=100&page={page}",
+                                    timeout=self.timeout)
             if resp.status_code == 404:
                 return []
             if not resp.ok:
@@ -172,6 +193,8 @@ class GitHubClient:
                 break
         else:
             complete = False
+        if not any(_is_build(r, workflow) for r in runs):
+            return []
         artifacts = []
         for page in range(1, pages + 1):
             batch = self._get_json(f"{API}/repos/{repo}/actions/artifacts?per_page=100&page={page}").get(
@@ -179,7 +202,7 @@ class GitHubClient:
             artifacts += batch
             if len(batch) < 100:
                 break
-        return parse_builds(runs, artifacts, complete)
+        return parse_builds(runs, artifacts, complete, workflow)
 
     def create_release(self, repo: str, build: Release, tag: str, files: list[tuple[str, Path]]) -> dict:
         """Tag a CI build's commit as a release and attach its firmware files."""
@@ -242,9 +265,38 @@ def _london(dt: datetime) -> datetime:
         return dt.astimezone(timezone.utc)
 
 
-def parse_builds(runs: list[dict], artifacts: list[dict], complete: bool = True) -> list[Release]:
-    """One build per commit from successful CI runs, named by its short commit hash. (Each also
+def _is_build(run: dict, workflow: str = BUILD_WORKFLOW) -> bool:
+    """Whether a run is the firmware workflow's (runs without a path are, for older payloads)."""
+    path = run.get("path")
+    return path is None or path.split("@")[0].rsplit("/", 1)[-1] == workflow
+
+
+def _verdicts(runs: list[dict], workflow: str) -> dict[str, str]:
+    """Per commit: what the other workflows say (CHECKS_FAILED, CHECKS_RUNNING or "")."""
+    latest: dict[tuple, dict] = {}   # (commit, workflow) -> its newest run (re-runs replace old ones)
+    for r in runs:
+        if _is_build(r, workflow) or r.get("conclusion") in ("cancelled", "skipped"):
+            continue
+        key = (r.get("head_sha"), r.get("workflow_id") or r.get("path") or r.get("name"))
+        if key not in latest or r.get("run_number", 0) >= latest[key].get("run_number", 0):
+            latest[key] = r
+    out: dict[str, str] = {}
+    for (sha, _wf), r in latest.items():
+        if r.get("status", "completed") != "completed":
+            out.setdefault(sha, CHECKS_RUNNING)
+        elif r.get("conclusion") in _FAILED:
+            out[sha] = CHECKS_FAILED
+    return out
+
+
+def parse_builds(runs: list[dict], artifacts: list[dict], complete: bool = True,
+                 workflow: str = BUILD_WORKFLOW) -> list[Release]:
+    """One entry per commit, named by its short commit hash: a build to program when the
+    firmware workflow succeeded, else one marked BUILD_FAILED or BUILDING (no files). Other
+    workflows' runs mark a built commit CHECKS_FAILED or CHECKS_RUNNING. (Each build also
     keeps a date name, "19/12/26-2" = second build that day, UK time, in run order.)"""
+    verdicts = _verdicts(runs, workflow)
+    runs = [r for r in runs if _is_build(r, workflow) and r.get("conclusion") not in ("cancelled", "skipped")]
     files: dict[int, list[tuple[str, str, int, int]]] = {}
     for a in artifacts:
         name, run_id = a.get("name", ""), (a.get("workflow_run") or {}).get("id")
@@ -252,22 +304,27 @@ def parse_builds(runs: list[dict], artifacts: list[dict], complete: bool = True)
             continue
         fname, digest = name.rsplit(HASH_SEP, 1)
         files.setdefault(run_id, []).append((fname, digest, int(a.get("id", 0)), int(a.get("size_in_bytes", 0))))
-    seen, ordered = set(), []
+    seen, ordered, newest = set(), [], {}
     for r in sorted(runs, key=lambda r: r.get("run_number", 0)):
+        newest[r.get("head_sha")] = r
         if r.get("conclusion") != "success" or r.get("head_sha") in seen:
             continue
         seen.add(r.get("head_sha"))
         ordered.append(r)
+    # A commit that never built: its newest run failed or is still going
+    unbuilt = [r for sha, r in newest.items() if sha not in seen]
     per_day: dict[str, int] = {}
     builds = []
-    for r in ordered:
+    for r in sorted(ordered + unbuilt, key=lambda r: r.get("run_number", 0)):
+        built = r.get("head_sha") in seen
         when = _parse_time(r.get("created_at")) or _EPOCH
         day = _london(when).strftime("%d/%m/%y")
-        per_day[day] = per_day.get(day, 0) + 1
+        if built:   # date names count real builds only, so they don't shift
+            per_day[day] = per_day.get(day, 0) + 1
         head = r.get("head_commit") or {}
         message = (head.get("message") or r.get("display_title") or "").splitlines()[0] if (
             head.get("message") or r.get("display_title")) else ""
-        date_name = f"{day}-{per_day[day]}"
+        date_name = f"{day}-{per_day[day]}" if built else ""
         name = (r.get("head_sha") or "")[:7] or date_name   # untagged builds go by their commit
         repo = (r.get("repository") or {}).get("full_name", "")
         assets = [Asset(f, size, f"{API}/repos/{repo}/actions/artifacts/{aid}/zip", "")
@@ -277,11 +334,17 @@ def parse_builds(runs: list[dict], artifacts: list[dict], complete: bool = True)
             html_url=r.get("html_url", ""), assets=assets, commit=r.get("head_sha", ""), kind="build",
             date_name=date_name, message=message, branch=r.get("head_branch", ""),
             author=(head.get("author") or {}).get("name", "") or (r.get("actor") or {}).get("login", ""),
-            hashes={f: d for f, d, _a, _s in files.get(r.get("id"), [])},
+            hashes={f: d for f, d, _a, _s in files.get(r.get("id"), [])} if built else {},
+            checks=verdicts.get(r.get("head_sha"), "") if built else (
+                BUILDING if r.get("status", "completed") != "completed" else BUILD_FAILED),
         ))
+        if not built:
+            builds[-1].assets = []
     if not complete and builds:   # the oldest day may be cut off by paging: its numbers can't be trusted
-        oldest = builds[0].date_name.split("-")[0]   # date names of a cut-off day would be wrong
-        builds = [b for b in builds if b.date_name.split("-")[0] != oldest]
+        oldest = next((b.date_name.split("-")[0] for b in builds if b.date_name), None)
+        cut = next((i for i, b in enumerate(builds) if b.date_name and b.date_name.split("-")[0] != oldest),
+                   len(builds))   # date names of a cut-off day would be wrong: drop up to the next day
+        builds = builds[cut:]
     builds.reverse()   # newest first
     return builds
 
@@ -299,6 +362,7 @@ def merge_builds(releases: list[Release], builds: list[Release]) -> list[Release
             r.date_name, r.message, r.author, r.branch = b.date_name, b.message, b.author, b.branch
             r.built_at = b.published_at   # tagging later mustn't move it up the list
             r.hashes = {**b.hashes, **r.hashes}
+            r.checks = b.checks
             if not r.pick_asset("*.srec"):
                 r.assets = r.assets + b.assets
         out.append(r)
