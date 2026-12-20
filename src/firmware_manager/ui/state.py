@@ -50,6 +50,7 @@ class AppState(QObject):
         self.releases: dict[str, list[Release] | None] = {}
         self.release_errors: dict[str, str] = {}
         self.releases_saved: dict[str, datetime] = {}   # board_id -> when its list was last fetched
+        self._from_disk: set[str] = set()   # lists loaded from last time: old news isn't announced
         self._load_cached_releases()
         self.loading: set[str] = set()
         self.pool = QThreadPool.globalInstance()
@@ -315,7 +316,9 @@ class AppState(QObject):
                                   else f"{name}: {r.tag} is built and ready to program.")
 
     def _on_releases(self, board_id: str, releases: list) -> None:
-        self._announce_builds(board_id, self.releases.get(board_id), releases)
+        if board_id not in self._from_disk:
+            self._announce_builds(board_id, self.releases.get(board_id), releases)
+        self._from_disk.discard(board_id)
         self._quiet.discard(board_id)
         self.loading.discard(board_id)
         self.releases[board_id] = releases
@@ -362,6 +365,7 @@ class AppState(QObject):
             f = self._releases_dir() / f"{b.id}.json"
             try:
                 self.releases[b.id] = releases_from_json(f.read_text(encoding="utf-8"))
+                self._from_disk.add(b.id)
                 self.releases_saved[b.id] = datetime.fromtimestamp(f.stat().st_mtime)
             except (OSError, ValueError, TypeError, KeyError):
                 continue
