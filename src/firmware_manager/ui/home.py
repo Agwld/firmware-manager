@@ -298,14 +298,14 @@ class BoardCard(Card):
         if self.board.id in self.state.loading and self.board.id not in self.state.releases:
             return "Checking…", "na"
         if self.state.off_tool(self.board.id):
-            return "Unrecorded flash", "failed"
+            return "Unrecorded version", "failed"
         st = self.state.status(self.board.id)
         if st.state is State.UPDATE_AVAILABLE:
             return f"Update to {st.latest_tag}", "update"
         if st.state is State.UP_TO_DATE:
             return "Current", "ok"
         if st.state is State.LAST_FLASH_FAILED:
-            return "Last flash failed", "failed"
+            return "Last programming failed", "failed"
         if st.state is State.LOCAL_BUILD:
             from ..localbuild import LABELS
             return LABELS.get(self.state.local_state(self.board.id), "Local build"), "local"
@@ -639,7 +639,7 @@ class RecentPanel(QFrame):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(22, 16, 22, 14)
         lay.setSpacing(8)
-        head, _ = panel_head("Recent flashes", "View all", self.open_history.emit)
+        head, _ = panel_head("Recently programmed", "View all", self.open_history.emit)
         lay.addLayout(head)
         self.grid = QGridLayout()
         self.grid.setHorizontalSpacing(0)
@@ -657,7 +657,7 @@ class RecentPanel(QFrame):
         names = {b.id: b.name for b in self.state.boards}
         recs = self.state.history.recent(self.ROWS)
         if not recs:
-            empty = QLabel("Nothing flashed yet. Pick a board above to start.")
+            empty = QLabel("Nothing programmed yet. Pick a board above to start.")
             empty.setObjectName("muted")
             empty.setStyleSheet(f"color:{P.muted}; padding-top:10px;")
             self.grid.addWidget(empty, 0, 0)
@@ -773,7 +773,7 @@ class TargetPanel(QFrame):
             self.rows.addWidget(more)
         self._todo = [b.id for b in off]
         self.flash_btn.setVisible(bool(off))
-        self.flash_btn.setText(f"Flash {len(off)} board{'s' if len(off) != 1 else ''}")
+        self.flash_btn.setText(f"Program {len(off)} board{'s' if len(off) != 1 else ''}")
 
 
 # ------------------------------------------------------------------ page

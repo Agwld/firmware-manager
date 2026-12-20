@@ -24,7 +24,7 @@ LABELS = {
     State.UP_TO_DATE: "Up to date",
     State.UPDATE_AVAILABLE: "Update available",
     State.LOCAL_BUILD: "Local build",
-    State.LAST_FLASH_FAILED: "Last flash failed",
+    State.LAST_FLASH_FAILED: "Last programming failed",
 }
 
 COLORS = {

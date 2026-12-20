@@ -390,3 +390,61 @@ def ask(parent, title: str, text: str, yes: str, no: str = "Cancel", danger: boo
     if danger:
         b.setObjectName("danger")
     return s.exec() == QDialog.Accepted
+
+
+class SafetyOrLog(QWidget):
+    """The safety box before programming starts; in exactly its place afterwards, the progress
+    and the log. Same height either way, so starting a run moves nothing."""
+
+    def __init__(self, width: int, progress: bool = True):
+        from PySide6.QtWidgets import QPlainTextEdit, QProgressBar, QStackedLayout
+
+        super().__init__()
+        self.stack = QStackedLayout(self)
+        self.safety = SafetyBox(width=width)
+        self.stack.addWidget(self.safety)
+        page = QWidget()
+        v = QVBoxLayout(page)
+        v.setContentsMargins(0, 2, 0, 0)
+        v.setSpacing(8)
+        row = QHBoxLayout()
+        self.phase = QLabel("Starting…")
+        self.phase.setObjectName("soft")
+        row.addWidget(self.phase)
+        row.addStretch()
+        self.pct = QLabel("")
+        self.pct.setObjectName("muted")
+        row.addWidget(self.pct)
+        self.bar = QProgressBar()
+        self.bar.setTextVisible(False)
+        self.bar.setFixedHeight(4)
+        if progress:
+            v.addLayout(row)
+            v.addWidget(self.bar)
+        else:
+            self.phase.hide()
+            self.pct.hide()
+            self.bar.hide()
+        self.log = QPlainTextEdit()
+        self.log.setReadOnly(True)
+        self.log.setMaximumBlockCount(5000)
+        self.log.setObjectName("runLog")
+        v.addWidget(self.log, 1)
+        self.stack.addWidget(page)
+
+    def begin(self) -> None:
+        self.log.clear()
+        self.bar.setValue(0)
+        self.stack.setCurrentIndex(1)
+
+    def progress(self, phase: str, pct: int) -> None:
+        self.phase.setText(phase)
+        self.pct.setText(f"{pct}%")
+        self.bar.setValue(pct)
+
+    def result(self, ok: bool, text: str) -> None:
+        self.phase.setText(text)
+        self.phase.setStyleSheet(f"color:{theme.GOOD if ok else theme.BAD}; font-weight:600;")
+        self.pct.setText("")
+        if ok:
+            self.bar.setValue(100)

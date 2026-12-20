@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from datetime import datetime, timezone
 from pathlib import Path
 
 from PySide6.QtCore import Qt, Signal
@@ -10,7 +9,7 @@ from PySide6.QtCore import QRectF
 from PySide6.QtGui import QColor, QPainter
 from PySide6.QtWidgets import (
     QAbstractItemView, QDialog, QFileDialog, QFrame, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QPlainTextEdit,
-    QProgressBar, QPushButton, QStackedWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
+    QPushButton, QStackedWidget, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
 from ..config import KNOWN_CAN_DEVICES, TRANSPORTS
@@ -21,7 +20,8 @@ from ..status import latest_release
 from . import terms, theme
 from .home import ago, day, paint_board_art, when
 from .state import AppState
-from .sheet import SafetyBox, Section, Sheet, notify
+from .program_sheet import ProgramSheet
+from .sheet import Section, Sheet, notify
 from .workers import FlashRun
 
 
@@ -141,8 +141,7 @@ class BoardPage(QWidget):
         self.flash_btn.setCursor(Qt.PointingHandCursor)
         self.flash_btn.clicked.connect(self._flash_selected)
         buttons.addWidget(self.flash_btn)
-        self._note = ""   # optional note typed when flashing a file of unknown source
-        self.local_btn = QPushButton("Flash a local build")
+        self.local_btn = QPushButton("Program a local build")
         self.local_btn.setCursor(Qt.PointingHandCursor)
         self.local_btn.clicked.connect(self._flash_local)
         buttons.addWidget(self.local_btn)
@@ -166,31 +165,8 @@ class BoardPage(QWidget):
         self.link_btn.setToolTip("Change how the PC connects to the car")
         self.link_btn.clicked.connect(self.open_settings)
         info.addWidget(self.link_btn, 0, Qt.AlignLeft)
+        info.addStretch(1)
 
-        # progress (only while flashing)
-        self.flash_box = QWidget()
-        fb = QVBoxLayout(self.flash_box)
-        fb.setContentsMargins(0, 10, 0, 0)
-        fb.setSpacing(6)
-        prow = QHBoxLayout()
-        self.phase_lbl = QLabel("Idle")
-        self.phase_lbl.setObjectName("soft")
-        prow.addWidget(self.phase_lbl)
-        prow.addStretch()
-        self.log_btn = QPushButton("Show log")
-        self.log_btn.setObjectName("link")
-        self.log_btn.clicked.connect(self._toggle_log)
-        prow.addWidget(self.log_btn)
-        fb.addLayout(prow)
-        self.progress = QProgressBar()
-        self.progress.setTextVisible(False)
-        self.progress.setFixedHeight(4)
-        fb.addWidget(self.progress)
-        sp = self.flash_box.sizePolicy()
-        sp.setRetainSizeWhenHidden(True)   # its space is kept, so starting a flash moves nothing
-        self.flash_box.setSizePolicy(sp)
-        self.flash_box.hide()
-        info.addWidget(self.flash_box)
         hero.addLayout(info, 1)
         outer.addWidget(self.hero_box)
 
@@ -204,9 +180,7 @@ class BoardPage(QWidget):
         tabs = QHBoxLayout()
         self.tab_versions = QPushButton("Versions")
         self.tab_history = QPushButton("History")
-        self.tab_log = QPushButton("Log")   # appears once there's a flash to show; last, so nothing shifts
-        self.tab_log.hide()
-        for i, b in enumerate((self.tab_versions, self.tab_history, self.tab_log)):
+        for i, b in enumerate((self.tab_versions, self.tab_history)):
             b.setCursor(Qt.PointingHandCursor)
             b.clicked.connect(lambda _c=False, i=i: self._show_tab(i))
             tabs.addWidget(b)
@@ -252,12 +226,6 @@ class BoardPage(QWidget):
         self.hist.setSelectionMode(QAbstractItemView.NoSelection)
         self.hist.cellDoubleClicked.connect(self._show_changes)
         self.pages.addWidget(self.hist)
-        # The flash log is a tab of its own rather than a box that pushes the lists down.
-        self.log = QPlainTextEdit()
-        self.log.setReadOnly(True)
-        self.log.setMaximumBlockCount(5000)
-        self.log.setObjectName("flashLog")
-        self.pages.addWidget(self.log)
         box.addWidget(self.pages, 1)
         outer.addWidget(self.list_box, 1)
         self._show_tab(0)
@@ -269,17 +237,10 @@ class BoardPage(QWidget):
     # ------------------------------------------------------------------ layout
     def _show_tab(self, i: int) -> None:
         self.pages.setCurrentIndex(i)
-        if i != 2:
-            self._last_tab = i
-        self.log_btn.setText("Hide log" if i == 2 else "Show log")
-        for j, b in enumerate((self.tab_versions, self.tab_history, self.tab_log)):
+        for j, b in enumerate((self.tab_versions, self.tab_history)):
             b.setObjectName("tabOn" if i == j else "tabOff")
             b.style().unpolish(b)
             b.style().polish(b)
-
-    def _toggle_log(self) -> None:
-        self.tab_log.show()
-        self._show_tab(getattr(self, "_last_tab", 0) if self.pages.currentIndex() == 2 else 2)
 
     # ------------------------------------------------------------------ data
     @property
@@ -287,14 +248,6 @@ class BoardPage(QWidget):
         return self.state.board(self.board_id) if self.board_id else None
 
     def show_board(self, board_id: str) -> None:
-        if self.run is None:
-            self.log.clear()
-            self.tab_log.hide()
-            if self.pages.currentIndex() == 2:
-                self._show_tab(0)
-            self.progress.setValue(0)
-            self.phase_lbl.setText("Idle")
-            self.flash_box.hide()
         self.board_id = board_id
         b = self.board
         if b is None:
@@ -359,10 +312,10 @@ class BoardPage(QWidget):
             offline = presence == "offline"
             text = (("<span style='color:%s'>○</span>&nbsp;" % P.muted if offline else "")
                     + f"<span style='{bold}'>{shown}</span>"
-                    f"<span style='color:{P.muted}'>&nbsp;&nbsp;flashed {ago(cur.finished_at)}</span>")
-            tip = "\n".join(x for x in (tip, f"Flashed by {cur.user or '?'}") if x)
+                    f"<span style='color:{P.muted}'>&nbsp;&nbsp;programmed {ago(cur.finished_at)}</span>")
+            tip = "\n".join(x for x in (tip, f"Programmed by {cur.user or '?'}") if x)
         else:
-            text, tip = f"<span style='color:{P.muted}'>No flash recorded yet</span>", ""
+            text, tip = f"<span style='color:{P.muted}'>Nothing programmed yet</span>", ""
         self.current_lbl.setText(text)
         self.current_lbl.setToolTip(tip)
         wanted, ok = self.state.suite_match(b.id)
@@ -449,7 +402,7 @@ class BoardPage(QWidget):
         elif b.id in self.state.release_errors:
             self.empty_lbl.setText("Couldn't load versions: " + self.state.release_errors[b.id])
         elif not releases:
-            self.empty_lbl.setText(f"No builds of {b.repo} yet. You can still flash a local build.")
+            self.empty_lbl.setText(f"No builds of {b.repo} yet. You can still program a local build.")
         else:
             self.empty_lbl.setText("")
         self.empty_lbl.setVisible(bool(self.empty_lbl.text()))
@@ -504,15 +457,12 @@ class BoardPage(QWidget):
         b = self.board
         cur = self.state.current(b.id) if b else None
         self.flash_btn.setEnabled(not busy and bool(r and b and r.pick_asset(b.asset)))
-        if busy:   # the same button stops it, so nothing else on the page changes
-            self.flash_btn.setEnabled(True)
-            self.flash_btn.setText("Cancel")
-        elif r and cur and cur.tag == r.tag:
-            self.flash_btn.setText(f"Reflash {r.tag}")
+        if r and cur and cur.tag == r.tag:
+            self.flash_btn.setText(f"Reprogram {r.tag}")
         elif r:
-            self.flash_btn.setText(f"Flash {r.tag}")
+            self.flash_btn.setText(f"Program {r.tag}")
         else:
-            self.flash_btn.setText("Flash")
+            self.flash_btn.setText("Program")
         self.local_btn.setEnabled(not busy)
         self.tag_btn.setVisible(bool(r and r.kind == "build"))
         self.tag_btn.setEnabled(not busy and bool(self.state.settings.github_token))
@@ -537,55 +487,44 @@ class BoardPage(QWidget):
         return {"usb": "USB", "net": f"OTA · {s.net_address}:{s.net_port}"}.get(
             s.transport, f"Serial {s.serial_port}")
 
-    def _confirm(self, what: str, release: Release | None, ask_note: bool = False) -> bool:
+    def _program(self, what: str, release: Release | None, make_run, ask_note: bool = False) -> None:
+        """Ask, then program in the same dialog. make_run(note) builds the FlashRun."""
         b = self.board
-        self._note = ""
         cur = self.state.current(b.id)
-        sheet = Sheet(f"Flash {what} to {b.name}?", parent=self, width=540)
         warn = ""
         if cur and release and not cur.tag.startswith("local:") and version_key(release.tag) < version_key(cur.tag):
             warn = f"This is a downgrade from {cur.tag}."
         elif release and release.prerelease:
             warn = "This is a pre-release."
-        if warn:
-            w = QLabel(warn)
-            w.setStyleSheet(f"color:{theme.BAD}; font-weight:600;")
-            sheet.add(w)
-        note = None
-        if ask_note:
-            note = QLineEdit()
-            note.setPlaceholderText("Where it came from, e.g. Sam's brake map tweak (optional)")
-            sheet.add(note)
-        sheet.add(SafetyBox(width=540 - 56))
-        sheet.button("Cancel", sheet.reject)
-        sheet.button(f"Flash {what}" if len(what) < 18 else "Flash", sheet.accept, primary=True)
-        ok = sheet.exec() == QDialog.Accepted
-        self._note = note.text().strip() if note is not None else ""
-        return ok
+
+        def start(note: str):
+            run = make_run(note)
+            if run is not None:
+                self._start(run)
+            return run
+
+        ProgramSheet(what, b.name, start, parent=self, warn=warn, ask_note=ask_note).exec()
 
     def _link_ok(self) -> bool:
         b, t = self.board, self.state.settings.transport
         if self.state.settings.backend == "simulated" or b.supports(t):
             return True
         notify(self, f"{b.name} can't use {_label_of(TRANSPORTS, t).split(' (')[0]}",
-               "It can be flashed over " + ", ".join(_label_of(TRANSPORTS, x).split(" (")[0] for x in b.links)
+               "It can be programmed over " + ", ".join(_label_of(TRANSPORTS, x).split(" (")[0] for x in b.links)
                + ". Change the link in Settings.")
         return False
 
     def _flash_selected(self) -> None:
-        if self.run:
-            self._cancel()
-            return
         r = self._selected_release()
         b = self.board
         if not r or not b or self.run or not self._link_ok():
             return
         asset = r.pick_asset(b.asset)
         if not asset:
-            notify(self, "No firmware file", f"{r.tag} has no .srec or .zip file attached to flash.")
+            notify(self, "No firmware file", f"{r.tag} has no .srec or .zip file attached to program.")
             return
-        if self._confirm(r.tag, r):
-            self._start(FlashRun(b, self.state.settings, self.state.history, release=r, asset=asset))
+        self._program(r.tag, r, lambda _note: FlashRun(b, self.state.settings, self.state.history, release=r,
+                                                       asset=asset))
 
     def _flash_local(self) -> None:
         b = self.board
@@ -605,13 +544,15 @@ class BoardPage(QWidget):
         rel = next((r for r in self.state.releases.get(b.id) or [] if build.source == "ci" and r.commit == build.commit),
                    None)
         name = rel.tag if rel else ("this local build" if build.source == "local" else Path(path).name)
-        if not self._confirm(name, None, ask_note=build.source == "unknown"):
-            return
-        build.note = self._note
-        if build.source == "unknown":   # keep the exact file, since nobody knows its source
-            self.state.save_binary(build.image, Path(path))
-        self._start(FlashRun(b, self.state.settings, self.state.history, local_file=Path(path), build=build,
-                             tag=rel.tag if rel else None))
+
+        def make(note: str):
+            build.note = note
+            if build.source == "unknown":   # keep the exact file, since nobody knows its source
+                self.state.save_binary(build.image, Path(path))
+            return FlashRun(b, self.state.settings, self.state.history, local_file=Path(path), build=build,
+                            tag=rel.tag if rel else None)
+
+        self._program(name, None, make, ask_note=build.source == "unknown")
 
     def _show_changes(self, row: int, _col: int) -> None:
         item = self.hist.item(row, 1)
@@ -662,48 +603,24 @@ class BoardPage(QWidget):
                                                  self._update_buttons()))
 
     def _start(self, run: FlashRun) -> None:
+        """Run it in the background; the programming dialog shows the progress."""
         self.run = run
-        self.log.clear()
-        self.progress.setValue(0)
-        self.phase_lbl.setText("Starting…")
-        self.flash_box.show()
-        run.signals.log.connect(self.log.appendPlainText)
-        run.signals.progress.connect(self._on_progress)
         run.signals.finished.connect(self._on_finished)
         run.setAutoDelete(False)
         self._update_buttons()
         self.state.pool.start(run)
 
-    def _on_progress(self, phase: str, pct: int) -> None:
-        self.phase_lbl.setText(f"{phase}  {pct}%")
-        self.progress.setValue(pct)
-
     def _on_finished(self, ok: bool, msg: str) -> None:
         board_id = self.run.board.id if self.run else self.board_id
         self.run = None
-        self.phase_lbl.setText("Done" if ok else "Failed")
-        if not ok:
-            self.progress.setValue(0)
-            self.tab_log.show()
-            self._show_tab(2)
         self._update_buttons()
         self.state.history_changed.emit(board_id)
         self.state.message.emit(msg)
         self.state.sync()  # share the result with the team
-        if ok:
-            notify(self, "Flash complete", msg, "ok")
-        else:
-            notify(self, "Flash failed", msg + "\n\nThe log has the details. The board stays in its "
-                   "bootloader, so you can try again straight away.", "error")
-
-    def _cancel(self) -> None:
-        if self.run:
-            self.run.cancel()
-            self.log.appendPlainText("Cancelling…")
 
     def _go_back(self) -> None:
         if self.run:
-            notify(self, "Flash in progress", "Wait for the flash to finish, or cancel it first.")
+            notify(self, "Programming in progress", "Wait for it to finish, or cancel it first.")
             return
         self.back.emit()
 

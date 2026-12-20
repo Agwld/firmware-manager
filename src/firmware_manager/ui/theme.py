@@ -241,7 +241,7 @@ QCheckBox::indicator {{ width: 16px; height: 16px; border-radius: 2px; border: 1
 QCheckBox::indicator:checked {{ background: {ACCENT}; border-color: {ACCENT}; image: url("{check}"); }}
 QDialog#sheet {{ background: {P.bg}; border: 1px solid {P.card_line}; border-radius: 8px; }}
 QDialog#sheet[native="true"] {{ border: none; border-radius: 0; }}
-QPlainTextEdit#flashLog {{ background: transparent; border: none; color: {P.muted}; font-size: 9pt; padding: 4px 0; }}
+QPlainTextEdit#runLog {{ background: {P.field}; border: 1px solid {P.line}; border-radius: 4px; color: {P.muted}; font-size: 9pt; padding: 6px; }}
 QPushButton#sheetClose {{ border: none; border-radius: 4px; padding: 0; color: {P.muted}; font-size: 11pt;
     font-weight: 500; }}
 QPushButton#sheetClose:hover {{ background: {P.hover}; color: {P.fg}; }}

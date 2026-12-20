@@ -168,7 +168,7 @@ class AppState(QObject):
                 self.history_changed.emit(b.id)
             parts = []
             if res.imported:
-                parts.append(f"{res.imported} flash record(s) from the team")
+                parts.append(f"{res.imported} programming record(s) from the team")
             if res.uploaded:
                 parts.append(f"uploaded {res.uploaded}")
             self.message.emit("Synced: " + ", ".join(parts))
@@ -196,7 +196,7 @@ class AppState(QObject):
     def _emit_sync_status(self) -> None:
         pending = len(self.history.unsynced()) if self.shared else 0
         if self.sync_error:
-            text = "Offline" + (f" · {pending} flash(es) waiting to upload" if pending else "")
+            text = "Offline" + (f" · {pending} record(s) waiting to upload" if pending else "")
         elif self.last_sync:
             text = f"Synced {self.last_sync:%H:%M}" + (f" · {pending} waiting" if pending else "")
         else:

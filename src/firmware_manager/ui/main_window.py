@@ -174,7 +174,7 @@ class MainWindow(QMainWindow):
 
     def flash_boards(self, board_ids: list) -> None:
         if self.page.busy():
-            notify(self, "Busy", "A board is being flashed already.")
+            notify(self, "Busy", "A board is being programmed already.")
             return
         self._batch_running = True
         try:
@@ -184,7 +184,7 @@ class MainWindow(QMainWindow):
 
     def open_settings(self) -> None:
         if self.page.busy():
-            notify(self, "Busy", "Settings can't change during a flash.")
+            notify(self, "Busy", "Settings can't change while a board is being programmed.")
             return
         dlg = SettingsDialog(self.state.settings, self, self.state.adapters)
         if dlg.exec():
@@ -221,13 +221,13 @@ class MainWindow(QMainWindow):
         self.state.refresh_releases(new.id)
 
     def export_history(self) -> None:
-        path, _ = QFileDialog.getSaveFileName(self, "Export flash history", "flash-history.csv", "CSV (*.csv)")
+        path, _ = QFileDialog.getSaveFileName(self, "Export programming history", "programming-history.csv", "CSV (*.csv)")
         if path:
             self.state.history.export_csv(path)
 
     def closeEvent(self, e):
         if self.page.busy():
-            notify(self, "Flash in progress", "A board is being flashed. Wait for it to finish or cancel it first.")
+            notify(self, "Programming in progress", "A board is being programmed. Wait for it to finish or cancel it first.")
             e.ignore()
             return
         super().closeEvent(e)

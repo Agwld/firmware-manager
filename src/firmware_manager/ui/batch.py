@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QLabel, QPlainTextEdit, QProgressBar
+from PySide6.QtWidgets import QLabel, QProgressBar
 
 from . import terms, theme
-from .sheet import SafetyBox, Section, Sheet
+from .sheet import SafetyOrLog, Section, Sheet
 from .state import AppState
 from .workers import FlashRun
 
@@ -61,32 +61,16 @@ class BatchFlashDialog(Sheet):
             self.status[bid], self.bars[bid] = st, bar
         grid.setColumnStretch(1, 1)
         self.add(box)
-        self.safety = self.add(SafetyBox(width=580 - 56))
-        sp = self.safety.sizePolicy()
-        sp.setRetainSizeWhenHidden(True)
-        self.safety.setSizePolicy(sp)
-
-        self.log = QPlainTextEdit()
-        self.log.setReadOnly(True)
-        self.log.setFixedHeight(130)
-        self.log.setStyleSheet("font-size: 9pt;")
-        self.log.hide()
-        self.add(self.log)
-
-        self.log_btn = self.button("Show log", self._toggle_log, left=True)
-        self.log_btn.setObjectName("link")
+        # the safety box until it starts, then the log in exactly its place
+        self.box = self.add(SafetyOrLog(width=580 - 56, progress=False))
+        self.log = self.box.log
         self.close_btn = self.button("Cancel", self._close)
         n = len(self.queue)
-        self.go_btn = self.button(f"Flash {n} board{'s' if n != 1 else ''}", self._start, primary=True)
+        self.go_btn = self.button(f"Program {n} board{'s' if n != 1 else ''}", self._start, primary=True)
         self.go_btn.setEnabled(bool(self.queue))
 
-    def _toggle_log(self) -> None:
-        self.log.setVisible(not self.log.isVisible())
-        self.log_btn.setText("Hide log" if self.log.isVisible() else "Show log")
-        self.adjustSize()
-
     def _start(self) -> None:
-        self.safety.hide()  # the warning is for before you start (its space is kept: nothing jumps)
+        self.box.begin()
         self.go_btn.setEnabled(False)
         self.close_btn.setText("Stop")
         self._next()
@@ -100,7 +84,7 @@ class BatchFlashDialog(Sheet):
             return
         b, rel, asset = self.queue.pop(0)
         st, bar = self.status[b.id], self.bars[b.id]
-        st.setText("Flashing…")
+        st.setText("Programming…")
         self.log.appendPlainText(f"--- {b.name}: {rel.tag}")
         run = FlashRun(b, self.state.settings, self.state.history, release=rel, asset=asset)
         run.signals.log.connect(self.log.appendPlainText)
@@ -117,8 +101,6 @@ class BatchFlashDialog(Sheet):
         st.setText("Verified" if ok else "Not connected" if offline else "Failed")
         st.setStyleSheet(f"color:{theme.GOOD if ok else theme.P.muted if offline else theme.BAD}")
         st.setToolTip(msg)
-        if not ok and not offline:
-            self.log.show()
         self.results[board_id] = "ok" if ok else "offline" if offline else msg
         self.state.history_changed.emit(board_id)
         if self.run and self.run._cancel.is_set():

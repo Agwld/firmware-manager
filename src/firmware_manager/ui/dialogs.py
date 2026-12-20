@@ -191,7 +191,7 @@ class SettingsDialog(Sheet):
         dev = self.dev = Section("Developer")
         self.state_repo = QLineEdit(settings.state_repo)
         self.state_repo.setPlaceholderText("owner/repo, blank to keep everything on this PC")
-        dev.row("repo", "Shared repo", self.state_repo, "Where boards, packages and flash history are synced.")
+        dev.row("repo", "Shared repo", self.state_repo, "Where boards, packages and programming history are synced.")
         self.add(dev)
         dev.setVisible(settings.developer)
 
@@ -517,7 +517,7 @@ class BoardDialog(Sheet):
         main.row("pic", "Picture", pic, "A transparent PNG render of the board looks best.")
         self.add(main)
 
-        flash = Section("Flashing")
+        flash = Section("Programming")
         self.slot = QComboBox()
         taken = {node_of(o.can.tx_id, o.can.rx_id): o.name for o in others}
         model = self.slot.model()
@@ -551,7 +551,7 @@ class BoardDialog(Sheet):
         for cb in (self.usb, self.serial, self.net):
             ah.addWidget(cb)
         ah.addStretch()
-        flash.row("also", "Also flashed over", also)
+        flash.row("also", "Also programmed over", also)
         self.flash_section = flash
         self.add(flash)
 
@@ -606,7 +606,7 @@ class BoardDialog(Sheet):
             self._set_image(dest.name)
 
     def _remove(self) -> None:
-        if ask(self, f"Remove {self.original.name}?", "It disappears from every PC. Its flash history is kept.",
+        if ask(self, f"Remove {self.original.name}?", "It disappears from every PC. Its programming history is kept.",
                "Remove", danger=True):
             self.deleted = True
             self.accept()
@@ -779,7 +779,7 @@ class HistoryDialog(Sheet):
     """Every flash on every board, newest first, from this PC and the team."""
 
     def __init__(self, state, parent=None):
-        super().__init__("Flash history", parent=parent, width=900)
+        super().__init__("Programming history", parent=parent, width=900)
         self.state = state
         self.setMinimumSize(940, 600)   # its final size from the start, so nothing resizes as it opens
         names = {b.id: b.name for b in state.boards}
@@ -817,7 +817,7 @@ class HistoryDialog(Sheet):
         self.table.setMinimumHeight(380)
         box.full(self.table)
         if not recs:
-            empty = QLabel("No flashes recorded yet.")
+            empty = QLabel("Nothing programmed yet.")
             empty.setObjectName("muted")
             box.full(empty)
         self.add(box)
@@ -825,6 +825,6 @@ class HistoryDialog(Sheet):
         self.button("Close", self.accept, primary=True)
 
     def _export(self) -> None:
-        path, _ = QFileDialog.getSaveFileName(self, "Export flash history", "flash-history.csv", "CSV (*.csv)")
+        path, _ = QFileDialog.getSaveFileName(self, "Export programming history", "programming-history.csv", "CSV (*.csv)")
         if path:
             self.state.history.export_csv(path)

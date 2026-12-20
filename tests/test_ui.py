@@ -53,7 +53,7 @@ def test_open_board_and_flash_local_file(window, qtbot, srec, monkeypatch):
 
     fw = srec()
     monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *a, **k: (str(fw), ""))
-    monkeypatch.setattr(page, "_confirm", lambda *a, **k: True)
+    monkeypatch.setattr(page, "_program", lambda what, rel, make, ask_note=False: page._start(make("")))
     monkeypatch.setattr("firmware_manager.ui.board_page.notify", lambda *a, **k: None)
     page._flash_local()
     qtbot.waitUntil(lambda: page.run is None, timeout=20000)
@@ -71,7 +71,7 @@ def test_package_mismatch_shown(window):
     panel = window.home.target
     assert panel.name.text() == "FSG Endurance"
     assert panel.sub.text() == "0 of 1 boards match"
-    assert panel.flash_btn.text() == "Flash 1 board"
+    assert panel.flash_btn.text() == "Program 1 board"
     assert "FSG Endurance" in window.footer.target.text()
 
 
@@ -230,7 +230,7 @@ def test_board_answers_on_the_bus(window, qtbot, monkeypatch):
     assert st.presence("vcu") == "online" and st.presence("dash") == "unknown"
     assert st.version_on_car("vcu") == "v1.0.0"
     assert st.off_tool("vcu")  # no record of flashing it, yet it runs v1.0.0
-    assert window.home.tiles["vcu"].chip() == ("Unrecorded flash", "failed")
+    assert window.home.tiles["vcu"].chip() == ("Unrecorded version", "failed")
     _probe(window, qtbot, monkeypatch, "vcu=v1.0.0", offline="vcu")
     assert st.presence("vcu") == "offline"  # answered before, silent now
 
@@ -318,7 +318,7 @@ def test_trackside_local_build(window, qtbot, monkeypatch, tmp_path):
     window.open_board("vcu")
     page = window.page
     monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *a, **k: (str(image), ""))
-    monkeypatch.setattr(page, "_confirm", lambda *a, **k: True)
+    monkeypatch.setattr(page, "_program", lambda what, rel, make, ask_note=False: page._start(make("")))
     page._note = ""
     monkeypatch.setattr("firmware_manager.ui.board_page.notify", lambda *a, **k: None)
     page._flash_local()
@@ -387,3 +387,37 @@ def test_no_stray_windows_when_dialogs_open(window, qtbot):
             assert shown in (["SuitesDialog"], ["HistoryDialog"]), shown
     finally:
         app.removeEventFilter(spy)
+
+
+def test_program_dialog_shows_progress_in_place(window, qtbot, srec, monkeypatch):
+    """Confirm and progress are one dialog: the safety box swaps for the progress and log in the
+    same space, and the dialog stays open with a Done button when it's finished."""
+    from PySide6.QtCore import QTimer
+    from PySide6.QtWidgets import QFileDialog
+
+    from firmware_manager.ui.program_sheet import ProgramSheet
+
+    window.open_board("vcu")
+    page = window.page
+    fw = srec()
+    monkeypatch.setattr(QFileDialog, "getOpenFileName", lambda *a, **k: (str(fw), ""))
+    seen = {}
+
+    def drive():
+        sheet = next(w for w in window.findChildren(ProgramSheet) if w.isVisible())
+        seen["title"] = sheet.title_lbl.text()
+        seen["h0"] = sheet.height()
+        sheet.go_btn.click()
+        assert sheet.body_box.stack.currentIndex() == 1   # progress where the safety box was
+        qtbot.waitUntil(lambda: sheet.ok is not None, timeout=20000)
+        seen["h1"] = sheet.height()
+        seen["btn"] = sheet.go_btn.text()
+        seen["log"] = sheet.body_box.log.toPlainText()
+        sheet.go_btn.click()
+
+    QTimer.singleShot(100, drive)
+    page._flash_local()
+    assert seen["title"].startswith("Program ")
+    assert seen["btn"] == "Done" and "OK:" in seen["log"]
+    assert seen["h0"] == seen["h1"]   # nothing resized
+    assert page.run is None
