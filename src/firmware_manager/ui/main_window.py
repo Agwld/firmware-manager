@@ -68,6 +68,7 @@ class MainWindow(QMainWindow):
         self.page.edit_board.connect(self.edit_board)
         self.page.open_settings.connect(self.open_settings)
         state.sync_status.connect(self.footer.sync.setText)
+        self.footer.clicked.connect(self._footer_clicked)
         state.message.connect(self._toast)
         state.suites_changed.connect(self._update_footer)
         state.history_changed.connect(lambda _b: self._update_footer())
@@ -104,6 +105,14 @@ class MainWindow(QMainWindow):
         if self.page.board_id:
             self.page.reload()
         self._update_footer()
+
+    def _footer_clicked(self, part: str) -> None:
+        if part == "target":
+            self.open_packages()
+        elif part == "sync" and self.state.settings.github_token:
+            self.state.sync()
+        else:   # the connection, or sync before signing in
+            self.open_settings()
 
     # routine news stays in the footer's tooltip; anything someone should act on pops up
     QUIET = ("Shared ", "Synced:", "Downloading ")

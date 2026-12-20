@@ -434,7 +434,10 @@ class Header(CarbonBar):
 
 
 class Footer(CarbonBar):
-    """Connection, bus, sync and active-set status."""
+    """Connection, bus, sync and active-set status. Each part opens what it's about: the
+    connection opens Settings, sync syncs now, the car state opens the packages."""
+
+    clicked = Signal(str)   # "link", "sync" or "target"
 
     def __init__(self):
         super().__init__(FOOTER_BAND, "top")
@@ -449,6 +452,10 @@ class Footer(CarbonBar):
             lay.addWidget(w)
         lay.addStretch()
         lay.addWidget(self.target)
+        for name, w in (("link", self.link), ("bus", self.bus), ("sync", self.sync), ("target", self.target)):
+            w.setCursor(Qt.PointingHandCursor)
+            w.mousePressEvent = lambda e, n=name: self.clicked.emit("link" if n == "bus" else n) \
+                if e.button() == Qt.LeftButton else None
         self.restyle()
 
     def restyle(self) -> None:

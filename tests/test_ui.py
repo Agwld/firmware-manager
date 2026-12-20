@@ -765,3 +765,16 @@ def test_problems_pop_up_but_routine_news_stays_quiet(window, qtbot):
     assert g.bottom() < window.footer.geometry().top() and abs(g.center().x() - window.width() // 2) <= 2
     window.toast.dismiss()
     qtbot.waitUntil(lambda: not window.toast.isVisible(), timeout=2000)
+
+
+def test_footer_says_sign_in_and_each_part_opens_its_thing(window, monkeypatch):
+    st = window.state
+    st.settings.state_repo, st.settings.github_token = "o/state", ""
+    st.sync()
+    assert window.footer.sync.text() == "Sign in to GitHub to sync"
+    opened = []
+    monkeypatch.setattr(window, "open_settings", lambda: opened.append("settings"))
+    monkeypatch.setattr(window, "open_packages", lambda: opened.append("packages"))
+    for part in ("sync", "link", "target"):
+        window.footer.clicked.emit(part)
+    assert opened == ["settings", "settings", "packages"]

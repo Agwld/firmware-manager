@@ -133,6 +133,9 @@ class AppState(QObject):
         if not self.shared:
             self.sync_status.emit("Local only (no shared state repo)")
             return
+        if not self.settings.github_token:   # nothing to try until someone signs in
+            self._emit_sync_status()
+            return
         if self._syncing:
             self._sync_again = True
             return
@@ -201,7 +204,9 @@ class AppState(QObject):
 
     def _emit_sync_status(self) -> None:
         pending = len(self.history.unsynced()) if self.shared else 0
-        if self.sync_error:
+        if self.shared and not self.settings.github_token:
+            text = "Sign in to GitHub to sync" + (f" · {pending} waiting" if pending else "")
+        elif self.sync_error:
             text = "Offline" + (f" · {pending} record(s) waiting to upload" if pending else "")
         elif self.last_sync:
             text = f"Synced {self.last_sync:%H:%M}" + (f" · {pending} waiting" if pending else "")
