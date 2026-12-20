@@ -270,8 +270,8 @@ class BootloaderRun(QRunnable):
             image = write_srec(segs, out / f"bootloader-{self.board.id}.srec")
             sha = sha256_file(image)
             self.log(f"Settings block: CMD 0x{self.board.can.tx_id:X}, RESP 0x{self.board.can.rx_id:X}, "
-                     f"CAN-S {self.board.can_pins}"
-                     + (f", CAN-T {self.board.can_t_pins}" if self.board.can_t_pins else ""))
+                     f"CAN-S {self.board.can_pins} at {self.settings.can_bitrate // 1000} kbit/s"
+                     + (f", CAN-T {self.board.can_t_pins} at auto bitrate" if self.board.can_t_pins else ""))
             if simulated:
                 SimulatedFlasher().flash(FlashJob(self.board, image, self.settings), self)
             else:

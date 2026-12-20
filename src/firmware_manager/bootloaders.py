@@ -25,7 +25,9 @@ BOOTLOADERS_PATH = "bootloaders.json"
 SETTINGS_SIZE = 64
 SETTINGS_ADDR = APP_START - SETTINGS_SIZE
 MAX_CHANNELS = 3
-CAN_T_BITRATE = 1_000_000   # assumed until confirmed; CAN-S uses the bus bitrate in Settings
+AUTO_BITRATE = 0   # bitrate_kbps 0: the bootloader detects the bitrate (listen-only probe)
+AUTOBAUD_RATES = (1000, 500, 250, 125)   # kbit/s, probed in this order
+CAN_T_BITRATE = AUTO_BITRATE   # CAN-T is auto-detected; CAN-S uses the bus bitrate in Settings
 SETTINGS_MAGIC = 0x4C424653   # "SFBL"
 SETTINGS_VERSION = 1
 
@@ -177,7 +179,7 @@ def read_settings(block: bytes) -> dict | None:
     for i in range(min(block[17], MAX_CHANNELS)):
         c = block[20 + 8 * i: 28 + 8 * i]
         chans.append({"can": c[0], "rx_pin": f"P{chr(c[1])}{c[2]}", "tx_pin": f"P{chr(c[3])}{c[4]}",
-                      "bitrate": int.from_bytes(c[6:8], "little") * 1000})
+                      "bitrate": int.from_bytes(c[6:8], "little") * 1000})   # 0 = auto
     return {"rx_id": int.from_bytes(block[8:12], "little"), "tx_id": int.from_bytes(block[12:16], "little"),
             "extended": bool(block[16] & 1), "channels": chans}
 

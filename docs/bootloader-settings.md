@@ -48,7 +48,7 @@ Each channel takes 8 bytes:
 | 3 | 1 | tx_port | |
 | 4 | 1 | tx_pin | |
 | 5 | 1 | reserved | 0 |
-| 6 | 2 | bitrate_kbps | for example 1000 |
+| 6 | 2 | bitrate_kbps | for example 1000; 0 = detect automatically (see below) |
 
 The app offers these pin sets (STM32F7):
 
@@ -71,6 +71,8 @@ CAN-T are on the same peripheral.
 1. At start-up, read the 64 bytes at 0x08007FC0.
 2. If the magic, version and CRC are all valid, use the block's settings:
    - Set up every listed channel: GPIO alternate function, CAN peripheral and bitrate.
+   - A channel with bitrate 0 detects its bitrate. The app writes 0 for CAN-T (500 kbit/s
+     today) and the Settings bus bitrate for CAN-S.
    - Accept on `rx_id` and answer on `tx_id`, in place of `BOOT_COM_CAN_RX_MSG_ID`,
      `BOOT_COM_CAN_TX_MSG_ID`, `BOOT_COM_CAN_BAUDRATE` and the fixed pin setup.
 3. Stock OpenBLT has one CAN channel (`BOOT_COM_CAN_CHANNEL_INDEX`), so the CAN driver
@@ -78,6 +80,20 @@ CAN-T are on the same peripheral.
    CONNECT came in on, and stays on that channel for the rest of the session.
 4. If the block is missing or invalid, keep the compiled-in values, so a board that never
    got a block still works.
+
+### Bitrate detection (bitrate_kbps = 0)
+
+1. Put the peripheral in silent (listen-only) mode, so it never drives the bus or ACKs:
+   `CAN_BTR.SILM = 1`. A wrong guess can't disturb a running car.
+2. Try 1000, 500, 250 and 125 kbit/s in turn. At each rate, wait up to 50 ms and watch
+   the error counters (`CAN_ESR.REC`, `LEC`) and FIFO 0.
+3. Take the first rate that receives a frame with no new errors. Clear `SILM` and run the
+   channel normally at that rate.
+4. If no rate works (bus silent), keep cycling through the rates while the bootloader
+   waits, so a CONNECT sent later still gets through.
+
+CAN-T carries traffic whenever the car is on, so detection finishes within a few
+frames. On a quiet bus the PC's repeated CONNECT frames are enough.
 
 The block sits inside the bootloader's own sector, so programming an application over CAN
 never erases it.

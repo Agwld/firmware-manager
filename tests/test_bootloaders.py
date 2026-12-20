@@ -35,6 +35,7 @@ def test_settings_block_lists_can_t_too():
     b.can_t_pins = "CAN2 PB12/PB13"
     chans = read_settings(settings_block(b, 1_000_000))["channels"]
     assert [(c["can"], c["rx_pin"], c["tx_pin"]) for c in chans] == [(1, "PB8", "PB9"), (2, "PB12", "PB13")]
+    assert [c["bitrate"] for c in chans] == [1_000_000, 0]   # CAN-T bitrate is auto-detected
     b.can_t_pins = "CAN1 PA11/PA12"
     with pytest.raises(ValueError, match="same peripheral"):
         settings_block(b, 1_000_000)
