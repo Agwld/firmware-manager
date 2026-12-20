@@ -20,7 +20,7 @@ def test_two_pcs_share_flash_history(tmp_path):
     h2, r2 = pc(gh, tmp_path, "pc2")
 
     res = r1.sync(h1)  # empty repo
-    assert res.missing == [BOARDS_PATH, SUITES_PATH, "libraries.json", "bootloaders.json"]
+    assert res.missing == [BOARDS_PATH, SUITES_PATH, "libraries.json", "bootloaders.json", "team.json"]
 
     h1.record("vcu", "v1.0.0", "VCU.srec", "abc", "can", "libopenblt", True)
     res = r1.sync(h1, {"vcu": "VCU"})

@@ -116,11 +116,11 @@ class BoardPage(QWidget):
         code.setToolTip("Open the board's firmware in VS Code. First use clones the repo and installs the tools.")
         code.clicked.connect(self._open_code)
         top.addWidget(code)
-        bl = QPushButton("Bootloader")
+        bl = self.bl_link = QPushButton("Bootloader")
         bl.setObjectName("link")
         bl.clicked.connect(self._install_bootloader)
         top.addWidget(bl)
-        edit = QPushButton("Edit board")
+        edit = self.edit_link = QPushButton("Edit board")
         edit.setObjectName("link")
         edit.clicked.connect(lambda: self.board_id and self.edit_board.emit(self.board_id))
         top.addWidget(edit)
@@ -291,6 +291,7 @@ class BoardPage(QWidget):
         state.releases_changed.connect(self._maybe_reload)
         state.history_changed.connect(self._maybe_reload)
         state.boards_changed.connect(lambda: self.board_id and self.show_board(self.board_id))
+        state.team_changed.connect(lambda: self.board and (self.find_workspace_build(), self._update_buttons()))
 
     # ------------------------------------------------------------------ layout
     def _show_tab(self, i: int) -> None:
@@ -544,6 +545,13 @@ class BoardPage(QWidget):
     def _selection_changed(self) -> None:
         self._update_buttons()
 
+    def allowed(self, perm: str) -> bool:
+        """Whether the team role allows it; says which role is needed when it doesn't."""
+        if self.state.can(perm):
+            return True
+        self.state.message.emit("Requires the Programmer role." if perm == "program" else "Requires the Admin role.")
+        return False
+
     def _update_buttons(self) -> None:
         busy = self.run is not None
         r = self._selected_release()
@@ -557,7 +565,14 @@ class BoardPage(QWidget):
         else:
             self.flash_btn.setText("Program")
         self.local_btn.setEnabled(not busy)
-        self.tag_btn.setVisible(bool(r and r.kind == "build"))
+        can_program, admin = self.state.can("program"), self.state.can("admin")
+        self.flash_btn.setVisible(can_program)
+        self.local_btn.setVisible(can_program)
+        if not can_program:
+            self.file_link.hide()
+        self.bl_link.setVisible(can_program)
+        self.edit_link.setVisible(admin)
+        self.tag_btn.setVisible(admin and bool(r and r.kind == "build"))
         signed_in = bool(self.state.settings.github_token)
         self.tag_btn.setEnabled(not busy and signed_in and bool(r and r.taggable))
         if r and r.kind == "build" and not r.taggable:
@@ -636,6 +651,8 @@ class BoardPage(QWidget):
         return False
 
     def _flash_selected(self) -> None:
+        if not self.allowed("program"):
+            return
         r = self._selected_release()
         b = self.board
         if not r or not b or self.run or not self._link_ok():
@@ -678,6 +695,7 @@ class BoardPage(QWidget):
         theme.round_menu(m)
         prog = m.addAction(self.flash_btn.text(), self._flash_selected)
         prog.setEnabled(self.flash_btn.isEnabled())
+        prog.setVisible(self.state.can("program"))
         car_name, car_commit = self._car_commit()
         if car_commit and r.commit and car_commit != r.commit:
             m.addAction(f"Changes since {car_name} (on the car)", lambda: _open(
@@ -766,9 +784,11 @@ class BoardPage(QWidget):
         else:
             self.local_btn.setText("Program a local build")
             self.local_btn.setToolTip("Program a build file (Ctrl+O). Files can also be dropped on this page.")
-        self.file_link.setVisible(bool(found))
+        self.file_link.setVisible(bool(found) and self.state.can("program"))
 
     def _flash_local(self, path: Path | None = None) -> None:
+        if not self.allowed("program"):
+            return
         b = self.board
         if not b or self.run or not self._link_ok():
             return
@@ -839,6 +859,8 @@ class BoardPage(QWidget):
         sheet.exec()
 
     def _tag_selected(self) -> None:
+        if not self.allowed("admin"):
+            return
         r, b = self._selected_release(), self.board
         if not r or not r.taggable or not b:
             return
@@ -877,6 +899,8 @@ class BoardPage(QWidget):
         return ""
 
     def _install_bootloader(self) -> None:
+        if not self.allowed("program"):
+            return
         from .workers import BootloaderRun
 
         b, st = self.board, self.state

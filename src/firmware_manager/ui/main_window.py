@@ -32,7 +32,7 @@ class MainWindow(QMainWindow):
         theme.apply(QApplication.instance(), state.settings.theme)
 
         self.header = Header([("packages", terms.SETS), ("libraries", "Tools and libraries"),
-                              ("bootloaders", "Bootloaders"), ("history", "History"),
+                              ("bootloaders", "Bootloaders"), ("history", "History"), ("team", "Team"),
                               ("settings", "Settings")],
                              state.settings.theme)
         self.header.home.connect(self.go_home)
@@ -51,6 +51,12 @@ class MainWindow(QMainWindow):
         self.bootloaders = BootloadersPage(state)
         self.bootloaders.back.connect(self.go_home)
         self.stack.addWidget(self.bootloaders)
+        from .team import TeamPage
+        self.team = TeamPage(state)
+        self.team.back.connect(self.go_home)
+        self.stack.addWidget(self.team)
+        state.team_changed.connect(self._apply_role)
+        self._apply_role()
         self.footer = Footer()
 
         central = Background()
@@ -189,7 +195,7 @@ class MainWindow(QMainWindow):
 
     def _nav(self, key: str) -> None:
         {"packages": self.open_packages, "libraries": self.open_libraries,
-         "bootloaders": self.open_bootloaders, "history": self.open_history,
+         "bootloaders": self.open_bootloaders, "history": self.open_history, "team": self.open_team,
          "settings": self.open_settings}[key]()
 
     # ------------------------------------------------------------------ pages
@@ -231,6 +237,9 @@ class MainWindow(QMainWindow):
 
         self.bring_to_front()
         if not req.get("program"):
+            return
+        if not self.state.can("program"):
+            notify(self, "Not allowed", "Programming requires the Programmer role.")
             return
         if self.page.busy() or QApplication.activeModalWidget() is not None:
             notify(self, "Busy", "Another dialog is open.")
@@ -280,6 +289,8 @@ class MainWindow(QMainWindow):
     def _can_drop_here(self, pos) -> bool:
         if self.page.busy() or self._batch_running or QApplication.activeModalWidget() is not None:
             return False
+        if not self.state.can("program"):
+            return False
         if self.stack.currentWidget() is self.page:
             return True
         return self.stack.currentWidget() is self.home and self._drop_target(pos) is not None
@@ -317,6 +328,17 @@ class MainWindow(QMainWindow):
             return
         self.stack.setCurrentWidget(self.bootloaders)
 
+    def open_team(self) -> None:
+        if self.page.busy() or not self.state.can("admin"):
+            return
+        self.stack.setCurrentWidget(self.team)
+
+    def _apply_role(self) -> None:
+        """Show only what the signed-in person's role allows."""
+        self.header.show_link("team", self.state.can("admin"))
+        if self.stack.currentWidget() is self.team and not self.state.can("admin"):
+            self.go_home()
+
     def open_libraries(self) -> None:
         if self.page.busy():
             return
@@ -335,7 +357,7 @@ class MainWindow(QMainWindow):
 
     def load_package(self, suite_id: str) -> None:
         suite = self.state.suites.get(suite_id)
-        if suite is None:
+        if suite is None or not self.page.allowed("program"):
             return
         if self.page.busy():
             notify(self, "Busy", "A board is being programmed already.")
@@ -347,6 +369,8 @@ class MainWindow(QMainWindow):
             self._batch_running = False
 
     def plan_package(self) -> None:
+        if not self.page.allowed("admin"):
+            return
         from ..suites import Suite
         from . import terms
         from .dialogs import SuiteEditor
@@ -365,6 +389,7 @@ class MainWindow(QMainWindow):
         dlg = SettingsDialog(self.state.settings, self, self.state.adapters)
         if dlg.exec():
             self.state.settings = dlg.apply()
+            self.state.team_changed.emit()   # signing in or out can change the role
             self._update_footer()
             if self.page.board_id:
                 self.page.reload()
@@ -372,6 +397,8 @@ class MainWindow(QMainWindow):
             self.state.sync()
 
     def add_board(self) -> None:
+        if not self.state.can("admin"):
+            return
         dlg = BoardDialog(None, list(self.state.boards), self)
         if dlg.exec() and dlg.result_board:
             self.state.set_boards(self.state.boards + [dlg.result_board])
@@ -379,10 +406,10 @@ class MainWindow(QMainWindow):
 
     def edit_board(self, board_id: str) -> None:
         board = self.state.board(board_id)
-        if not board:
+        if not board or not self.state.can("admin"):
             return
         others = [b for b in self.state.boards if b.id != board_id]
-        dlg = BoardDialog(board, others, self, can_remove=self.state.settings.developer)
+        dlg = BoardDialog(board, others, self, can_remove=True)   # admins only
         if not dlg.exec():
             return
         if dlg.deleted:

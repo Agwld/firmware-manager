@@ -244,7 +244,12 @@ class SettingsDialog(Sheet):
         signed_in = bool(self.s.github_token)
         user = self.s.github_user
         self.account_lbl.setText((f"@{user}" if user else "GitHub") if signed_in else "GitHub")
-        self.account_sub.setText("Signed in" if signed_in else "Sign in to GitHub to sync")
+        role = ""
+        team = getattr(self.parent(), "state", None) and self.parent().state.team
+        if signed_in and team is not None and team.members:
+            from ..team import ROLE_NAMES
+            role = "  ·  " + ROLE_NAMES[team.role_of(user)]
+        self.account_sub.setText(("Signed in" + role) if signed_in else "Sign in to GitHub to sync")
         self.mark.user = user if signed_in else ""
         self.mark.update()
         self.sign_in_btn.setVisible(not signed_in)
@@ -669,8 +674,10 @@ class SuitesDialog(Sheet):
         self.loaded = ""   # id of a package the person chose to load
         self.list = Section()
         self.add(self.list)
-        self.button("Done", self.accept)
-        self.button(f"Plan a {terms.set_}", self._new, primary=True)
+        admin = state.can("admin")
+        self.button("Done", self.accept, primary=not admin)
+        if admin:
+            self.button(f"Plan a {terms.set_}", self._new, primary=True)
         self._fill()
 
     def _fill(self) -> None:
@@ -717,10 +724,11 @@ class SuitesDialog(Sheet):
             sp.setRetainSizeWhenHidden(True)   # Edit and Delete stay put
             load.setSizePolicy(sp)
             h.addWidget(load)
-            load.setVisible(bool(changes))   # after it's in the row: shown on its own it'd be a window
+            load.setVisible(bool(changes) and self.state.can("program"))   # after it's in the row
             h.addWidget(_link_button("Download", lambda _c=False, sid=s.id: self._download(sid)))
-            h.addWidget(_link_button("Edit", lambda _c=False, sid=s.id: self._edit(sid)))
-            h.addWidget(_link_button("Delete", lambda _c=False, sid=s.id: self._delete(sid)))
+            if self.state.can("admin"):
+                h.addWidget(_link_button("Edit", lambda _c=False, sid=s.id: self._edit(sid)))
+                h.addWidget(_link_button("Delete", lambda _c=False, sid=s.id: self._delete(sid)))
             lay.addWidget(info, i, 0)
             lay.addWidget(acts, i, 1)
         lay.setColumnMinimumWidth(0, 0)

@@ -38,6 +38,12 @@ plugging in an ST-Link.
   the PC, and programming records upload when you're back online.
 - **Shared between everyone.** Boards, packages and history sync through a private GitHub repo, so
   every copy of the app shows the same state (see below).
+- **Team roles.** team.json in the shared state repo gives each GitHub username a role: Viewer
+  (sees everything), Programmer (also programs boards and loads packages) or Admin (also edits
+  boards, packages, bootloaders, tools and the team, and tags releases). Admins edit it on the Team
+  page. With no list, everyone has every permission; people not on a list are viewers. The app
+  hides what a role can't do; give viewers read-only access to the state repo on GitHub so the
+  shared state is protected outside the app too.
 - **Bootloaders.** A page in the header holds one OpenBLT bootloader (.elf) per chip family. Boards
   with no bootloader, or an older one, are marked on their card and page, which install it over an
   ST-Link, using the OpenOCD that ships inside the app. The ST-Link reads the chip, the

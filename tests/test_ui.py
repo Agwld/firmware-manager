@@ -19,12 +19,13 @@ def window(qtbot, tmp_path, monkeypatch):
     from firmware_manager.ui.state import AppState
 
     from firmware_manager.libraries import LibraryStore
+    from firmware_manager.team import TeamStore
 
     monkeypatch.setattr(state_mod.AppState, "refresh_releases", lambda self, board_id=None: None)
     monkeypatch.setattr(state_mod.AppState, "refresh_libraries", lambda self: None)
     st = AppState(settings=Settings(backend="simulated", state_repo=""), history=History(tmp_path / "h.db"),
                   suites=SuiteStore(tmp_path / "s.json"), boards=load_boards(),
-                  libraries=LibraryStore(tmp_path / "libs.json"))
+                  libraries=LibraryStore(tmp_path / "libs.json"), team=TeamStore(tmp_path / "team.json"))
     st.releases["vcu"] = parse_releases([{
         "tag_name": "v1.0.0", "name": "First", "published_at": "2026-01-01T00:00:00Z", "body": "notes",
         "assets": [{"name": "VCU.srec", "size": 10, "url": "u", "browser_download_url": ""}],
@@ -612,7 +613,7 @@ def test_versions_list_is_kept_for_offline_use(window, qtbot):
     st = window.state
     st._on_releases("vcu", st.releases["vcu"])
     again = AppState(settings=Settings(backend="simulated", state_repo=""), history=H(st.history.path),
-                     suites=st.suites, boards=st.boards, libraries=st.libraries)
+                     suites=st.suites, boards=st.boards, libraries=st.libraries, team=st.team)
     assert [r.tag for r in again.releases["vcu"]] == ["v1.0.0"]
     assert again.releases["vcu"][0].assets[0].name == "VCU.srec"
     st._on_releases_failed("vcu", "Connection refused")
@@ -1098,7 +1099,7 @@ def test_stlink_link_warns_when_a_build_replaces_the_bootloader(window, tmp_path
     assert window.state.board("vcu").supports("stlink")
 
 
-def test_remove_board_only_in_developer_settings(window):
+def test_remove_board_only_for_admins(window):
     from firmware_manager.ui.dialogs import BoardDialog
 
     b = window.state.board("vcu")
@@ -1108,3 +1109,68 @@ def test_remove_board_only_in_developer_settings(window):
     texts = lambda d: [x.text() for x in d.findChildren(QPushButton)]
     assert "Remove board" not in texts(BoardDialog(b, others, window))
     assert "Remove board" in texts(BoardDialog(b, others, window, can_remove=True))
+
+
+def _as(window, login, members):
+    st = window.state
+    st.settings.github_token, st.settings.github_user = "t", login
+    st.team.members = dict(members)
+    st.team_changed.emit()
+    return st
+
+
+def test_viewer_sees_but_cannot_change(window):
+    from PySide6.QtWidgets import QPushButton
+
+    from firmware_manager.ui.home import AddCard
+
+    st = _as(window, "jo", {"adam": "admin"})
+    assert st.role == "viewer"
+    assert not window.header.buttons["team"].isVisibleTo(window.header)
+    assert not window.home.findChildren(AddCard)
+    assert not window.home.target.save_btn.isVisible()
+    window.open_board("vcu")
+    page = window.page
+    assert not page.flash_btn.isVisible() and not page.local_btn.isVisible()
+    assert not page.edit_link.isVisible() and not page.bl_link.isVisible()
+    msgs = []
+    st.message.connect(msgs.append)
+    page._flash_local(None)
+    assert msgs == ["Requires the Programmer role."]
+    window.go_home()
+    window.bootloaders.refresh()
+    assert not window.bootloaders.add_link.isVisibleTo(window.bootloaders)
+    from PySide6.QtCore import QCoreApplication, QEvent
+    QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
+    assert "Edit" not in [b.text() for b in window.libraries.findChildren(QPushButton)]
+
+
+def test_programmer_programs_but_does_not_edit(window):
+    st = _as(window, "sam", {"adam": "admin", "sam": "programmer"})
+    window.open_board("vcu")
+    page = window.page
+    assert page.flash_btn.isVisible() and page.bl_link.isVisible()
+    assert not page.edit_link.isVisible() and not page.tag_btn.isVisible()
+    window.edit_board("vcu")   # does nothing without the admin role
+    assert st.board("vcu") is not None
+
+
+def test_team_page_keeps_an_admin(window, monkeypatch):
+    monkeypatch.setattr("firmware_manager.ui.team.notify", lambda *a: None)
+    st = _as(window, "adam", {})
+    pushed = []
+    monkeypatch.setattr(type(st), "_push_shared", lambda self, *a: pushed.append(a[1]))
+    assert window.header.buttons["team"].isVisibleTo(window.header)
+    window.open_team()
+    page = window.team
+    page.login.setText("Sam")
+    page._add()
+    assert st.team.members == {"adam": "admin", "sam": "programmer"}   # the first add makes you admin
+    assert pushed[-1] == "team.json"
+    page._remove("adam")   # the only admin stays
+    page._set_role("adam", "viewer")
+    assert st.team.members["adam"] == "admin"
+    page._set_role("sam", "admin")
+    page._set_role("adam", "programmer")
+    assert st.role == "programmer"
+    assert not window.header.buttons["team"].isVisibleTo(window.header) and window.stack.currentWidget() is not page

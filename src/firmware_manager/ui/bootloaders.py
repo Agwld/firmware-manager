@@ -60,7 +60,8 @@ class BootloadersPage(QWidget):
         top = QHBoxLayout()
         top.addWidget(_link("‹  All boards", self.back.emit))
         top.addStretch()
-        top.addWidget(_link("Add bootloader", self.add))
+        self.add_link = _link("Add bootloader", self.add)
+        top.addWidget(self.add_link)
         outer.addLayout(top)
         outer.addSpacing(22)
         title = QLabel("Bootloaders")
@@ -78,7 +79,7 @@ class BootloadersPage(QWidget):
         area.setWidget(self.host)
         area.setStyleSheet("QScrollArea, QScrollArea > QWidget > QWidget { background: transparent; }")
         outer.addWidget(area, 1)
-        for sig in (state.bootloaders_changed, state.boards_changed):
+        for sig in (state.bootloaders_changed, state.boards_changed, state.team_changed):
             sig.connect(self.refresh)
         state.history_changed.connect(lambda _b: self.refresh())
         self.refresh()
@@ -90,6 +91,8 @@ class BootloadersPage(QWidget):
             if w:
                 w.deleteLater()
         st = self.state
+        admin = st.can("admin")
+        self.add_link.setVisible(admin)
         self.list.addWidget(_heading("Files"))
         if not st.bootloaders.items:
             empty = QLabel("No bootloaders. Add an OpenBLT .elf for each chip family.")
@@ -105,8 +108,9 @@ class BootloadersPage(QWidget):
             meta = "  ·  ".join(x for x in (bl.file, bl.image[:8], f"added {when}" if when else "",
                                              f"by {bl.by}" if bl.by else "") if x)
             lay.addLayout(_texts(bl.family, meta + self._usage(bl)), 1)
-            lay.addWidget(_link("Replace", lambda _=False, d=bl.device_id: self.add(d)))
-            lay.addWidget(_link("Remove", lambda _=False, b=bl: self.remove(b)))
+            if admin:
+                lay.addWidget(_link("Replace", lambda _=False, d=bl.device_id: self.add(d)))
+                lay.addWidget(_link("Remove", lambda _=False, b=bl: self.remove(b)))
             self.list.addWidget(f)
 
         self.list.addStretch()

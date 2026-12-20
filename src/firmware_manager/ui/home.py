@@ -752,6 +752,13 @@ class TargetPanel(QFrame):
         m.exec(QCursor.pos())
 
     def refresh(self) -> None:
+        self._refresh()
+        self.save_btn.setVisible(self.state.can("admin"))
+        if self._back and not self.state.can("program"):   # viewers can look at packages, not load them
+            self._back = ""
+            self.load_btn.setText(f"Open {terms.sets_}")
+
+    def _refresh(self) -> None:
         while self.rows.count():
             w = self.rows.takeAt(0).widget()
             if w:
@@ -872,6 +879,7 @@ class HomePage(QWidget):
         state.releases_changed.connect(self._refresh_one)
         state.history_changed.connect(self._history_changed)
         state.suites_changed.connect(self.refresh_all)
+        state.team_changed.connect(self.rebuild)
         self.rebuild()
 
     def rebuild(self) -> None:
@@ -883,9 +891,10 @@ class HomePage(QWidget):
             c.customContextMenuRequested.connect(lambda _pos, bid=b.id: self._menu(bid))
             self.tiles[b.id] = c
             cards.append(c)
-        add = AddCard()
-        add.clicked.connect(lambda _id: self.add_board.emit())
-        cards.append(add)
+        if self.state.can("admin"):
+            add = AddCard()
+            add.clicked.connect(lambda _id: self.add_board.emit())
+            cards.append(add)
         self.rail.set_cards(cards)
         self.target.refresh()
         self.recent.refresh()
@@ -897,10 +906,12 @@ class HomePage(QWidget):
         from ..localbuild import latest_build
 
         m.addAction("Open", lambda: self.open_board.emit(board_id))
-        if latest_build(self.state.settings.workspaces.get(board_id)):
-            m.addAction("Program your build", lambda: self.program_build.emit(board_id))
-        m.addAction("Install bootloader…", lambda: self.install_bootloader.emit(board_id))
-        m.addAction("Edit board…", lambda: self.edit_board.emit(board_id))
+        if self.state.can("program"):
+            if latest_build(self.state.settings.workspaces.get(board_id)):
+                m.addAction("Program your build", lambda: self.program_build.emit(board_id))
+            m.addAction("Install bootloader…", lambda: self.install_bootloader.emit(board_id))
+        if self.state.can("admin"):
+            m.addAction("Edit board…", lambda: self.edit_board.emit(board_id))
         m.addSeparator()
         m.addAction("Refresh builds from GitHub", lambda: self.state.refresh_releases(board_id))
         theme.round_menu(m)

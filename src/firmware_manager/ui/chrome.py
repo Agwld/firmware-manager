@@ -397,6 +397,7 @@ class Header(CarbonBar):
         lay.addWidget(sub)
         lay.addStretch()
         self.buttons: dict[str, QPushButton] = {}
+        self._gaps: dict = {}
         for key, text in links:
             b = QPushButton(text)
             b.setObjectName("nav")
@@ -405,6 +406,7 @@ class Header(CarbonBar):
             lay.addWidget(b)
             lay.addSpacing(22)
             self.buttons[key] = b
+            self._gaps[key] = lay.itemAt(lay.count() - 1)
         lay.addSpacing(8)
         self.switch = ModeSwitch(mode)
         self.switch.changed.connect(self.mode_changed)
@@ -431,6 +433,13 @@ class Header(CarbonBar):
         self.logo.refresh()
         self.switch.update()
         self.update()
+
+
+    def show_link(self, key: str, on: bool) -> None:
+        """Show or hide a nav link, with its gap, so the others close up."""
+        self.buttons[key].setVisible(on)
+        self._gaps[key].changeSize(22 if on else 0, 0)
+        self.layout().invalidate()
 
 
 class Footer(CarbonBar):

@@ -13,7 +13,7 @@ from ..config import (
 from ..github import Release
 from ..history import History
 from ..libraries import LibraryStore
-from ..sharedstate import BOARDS_PATH, BOOTLOADERS_PATH, LIBRARIES_PATH, SUITES_PATH, ConflictError, StateRepo, SyncResult
+from ..sharedstate import BOARDS_PATH, BOOTLOADERS_PATH, LIBRARIES_PATH, SUITES_PATH, TEAM_PATH, ConflictError, StateRepo, SyncResult
 from ..status import BoardStatus, compute_status
 from ..suites import IMAGE, SuiteStore
 from . import terms
@@ -23,7 +23,7 @@ SYNC_INTERVAL_MS = 5 * 60 * 1000
 RELEASES_INTERVAL_MS = 10 * 60 * 1000   # look for new builds now and then, so nobody has to
 BUILDING_POLL_MS = 60 * 1000            # while GitHub builds a commit, look every minute
 _FRIENDLY = {BOARDS_PATH: "the board list", SUITES_PATH: f"the {terms.sets_}", LIBRARIES_PATH: "tools and libraries",
-             BOOTLOADERS_PATH: "the bootloaders"}
+             BOOTLOADERS_PATH: "the bootloaders", TEAM_PATH: "the team list"}
 BUS_INTERVAL_MS = 10 * 1000
 
 
@@ -37,13 +37,16 @@ class AppState(QObject):
     libraries_changed = Signal()     # list or "used by" info changed
     bus_changed = Signal()           # adapters or boards on the bus changed
     bootloaders_changed = Signal()
+    team_changed = Signal()          # the team list or who is signed in changed: re-check permissions
 
     def __init__(self, settings: Settings | None = None, history: History | None = None,
                  suites: SuiteStore | None = None, boards: list[Board] | None = None,
-                 libraries: LibraryStore | None = None, bootloaders=None):
+                 libraries: LibraryStore | None = None, bootloaders=None, team=None):
         super().__init__()
         from ..bootloaders import BootloaderStore
+        from ..team import TeamStore
         self.bootloaders = bootloaders or BootloaderStore()
+        self.team = team if team is not None else TeamStore()
         self.settings = settings or Settings.load()
         self.history = history or History()
         self.suites = suites or SuiteStore()
@@ -132,6 +135,21 @@ class AppState(QObject):
         if bl is not None and image and image != bl.image:
             return "outdated", bl
         return "current", bl
+
+    # team and roles ----------------------------------------------------------------
+    @property
+    def role(self) -> str:
+        return self.team.role_of(self.settings.github_user if self.settings.github_token else "")
+
+    def can(self, perm: str) -> bool:
+        """Whether the person using this copy may do it: "program" or "admin" (see team.PERMS)."""
+        from ..team import allowed
+        return allowed(self.role, perm)
+
+    def team_edited(self, what: str = "Update team") -> None:
+        self.team.save()
+        self.team_changed.emit()
+        self._push_shared("team", TEAM_PATH, self.team.dumps(), what)
 
     def bootloaders_edited(self, what: str = "Update bootloaders") -> None:
         self.bootloaders.save()
@@ -246,6 +264,13 @@ class AppState(QObject):
                 self.libraries_changed.emit()
             except (ValueError, TypeError) as exc:
                 self.message.emit(f"Shared libraries.json is invalid, kept local copy: {exc}")
+        if res.team_text is not None:
+            try:
+                self.team.loads(res.team_text)
+                self.team.save()
+                self.team_changed.emit()
+            except (ValueError, TypeError, AttributeError) as exc:
+                self.message.emit(f"Shared team.json is invalid, kept local copy: {exc}")
         if res.bootloaders_text is not None:
             try:
                 self.bootloaders.loads(res.bootloaders_text)

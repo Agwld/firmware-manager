@@ -84,7 +84,8 @@ class LibraryRow(QFrame):
         right.setSpacing(6)
         right.addWidget(_link("Open code", lambda: page.open_code(lib)))
         right.addWidget(_link("GitHub", lambda: QDesktopServices.openUrl(QUrl(f"https://github.com/{lib.repo}"))))
-        right.addWidget(_link("Edit", lambda: page.edit(lib)))
+        if st.can("admin"):
+            right.addWidget(_link("Edit", lambda: page.edit(lib)))
         lay.addLayout(right)
         lay.setAlignment(right, Qt.AlignTop)
 
@@ -141,7 +142,8 @@ class LibrariesPage(QWidget):
         top.addWidget(_link("‹  All boards", self.back.emit))
         top.addStretch()
         top.addWidget(_link("Refresh", state.refresh_libraries))
-        top.addWidget(_link("Add", self.add))
+        self.add_link = _link("Add", self.add)
+        top.addWidget(self.add_link)
         outer.addLayout(top)
         outer.addSpacing(22)
         title = QLabel("Tools and libraries")
@@ -160,6 +162,7 @@ class LibrariesPage(QWidget):
         area.setStyleSheet("QScrollArea, QScrollArea > QWidget > QWidget { background: transparent; }")
         outer.addWidget(area, 1)
         state.libraries_changed.connect(self.refresh)
+        state.team_changed.connect(self.refresh)
         self.refresh()
 
     def refresh(self) -> None:
@@ -167,6 +170,7 @@ class LibrariesPage(QWidget):
             w = self.list.takeAt(0).widget()
             if w:
                 w.deleteLater()
+        self.add_link.setVisible(self.state.can("admin"))
         for lib in sorted(self.state.libraries.libraries, key=lambda x: x.name.lower()):
             self.list.addWidget(LibraryRow(self, lib))
         if not self.state.libraries.libraries:
@@ -188,7 +192,8 @@ class LibrariesPage(QWidget):
                 lbl = QLabel(f"{repo}<span style='color:{theme.P.muted}'>&nbsp;&nbsp;·&nbsp;&nbsp;"
                              f"{LibraryRow._names(self.state, ids)}</span>")
                 row.addWidget(lbl, 1)
-                row.addWidget(_link("Add", lambda _=False, r=repo: self._add_repo(r)))
+                if self.state.can("admin"):
+                    row.addWidget(_link("Add", lambda _=False, r=repo: self._add_repo(r)))
                 bl.addLayout(row)
             self.list.addWidget(box)
         self.list.addStretch()
