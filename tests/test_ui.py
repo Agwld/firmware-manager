@@ -931,3 +931,14 @@ def test_newer_builds_only_counts_the_car_builds_branch(window):
     st.releases["vcu"] = [feature, newer_main, car]
     st.history.record("vcu", "aaaaaaa", "VCU.srec", "x", "can", "simulated", True)
     assert st.newer_builds("vcu") == 1
+
+
+def test_tagging_suggests_the_next_version():
+    from types import SimpleNamespace as R
+
+    from firmware_manager.ui.board_page import _next_version
+
+    rels = [R(tag="aaaaaaa", kind="build"), R(tag="fsg-config", kind="release"), R(tag="v2.0.3", kind="release")]
+    assert _next_version(rels) == "v2.0.4"
+    assert _next_version([R(tag="v1.4", kind="release")]) == "v1.4.1"
+    assert _next_version([]) == "v1.0.0"

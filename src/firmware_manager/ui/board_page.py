@@ -37,6 +37,18 @@ CHECKS_TIP = {   # why a commit is marked, shown on hover and on the Tag button
 }
 
 
+def _next_version(releases) -> str:
+    """'v2.0.4' after the newest tag v2.0.3; 'v1.0.0' when nothing is tagged yet."""
+    import re
+
+    for r in releases or []:   # newest first
+        m = re.fullmatch(r"v?(\d+)\.(\d+)(?:\.(\d+))?", r.tag) if r.kind == "release" else None
+        if m:
+            major, minor, patch = int(m[1]), int(m[2]), int(m[3] or 0)
+            return f"v{major}.{minor}.{patch + 1}"
+    return "v1.0.0"
+
+
 def _open(url: str) -> None:
     QDesktopServices.openUrl(QUrl(url))
 
@@ -803,7 +815,8 @@ class BoardPage(QWidget):
         sheet = Sheet(f"Tag {r.tag} as a release", parent=self, width=480)
         box = Section()
         name = box.row("name", "Name", QLineEdit())
-        name.setPlaceholderText("v2.1")
+        name.setText(_next_version(self.state.releases.get(b.id)))   # the next patch number, ready to edit
+        name.selectAll()
         sheet.add(box)
         sheet.button("Cancel", sheet.reject)
         sheet.button("Tag", sheet.accept, primary=True)
