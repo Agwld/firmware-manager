@@ -760,6 +760,29 @@ class AppState(QObject):
             raise RuntimeError("Sign in to GitHub to fetch the kept firmware file")
         return self._repo().fetch_binary(image_hash, cache_dir() / "kept")
 
+    def car_summary(self) -> str:
+        """Plain text of what every board runs, to paste into a test log or the team chat."""
+        from ..localbuild import LocalBuild
+
+        lines = [f"Car state, {datetime.now().astimezone():%d %b %Y %H:%M}: {self.car_state_text()}"]
+        for b in self.boards:
+            cur = self.history.current(b.id)
+            rep = self.reported.get(b.id)
+            if cur is None:
+                lines.append(f"{b.name}: {rep.version + ' (reported by the board)' if rep else 'No record'}")
+                continue
+            name, _tip, _state = self.describe(cur)
+            build = LocalBuild.loads(cur.build)
+            extra = []
+            if build and build.commit:
+                extra.append(build.short + (" with uncommitted changes" if build.dirty else "")
+                             + (f" on {build.branch}" if build.branch else ""))
+            if build and build.image and build.source != "ci":
+                extra.append(f"image {build.image[:8]}")
+            extra.append(f"programmed {cur.finished_at.astimezone():%d %b %H:%M} by {cur.user}")
+            lines.append(f"{b.name}: {name} ({', '.join(extra)})")
+        return "\n".join(lines)
+
     def car_state_text(self) -> str:
         cs = self.car_state()
         if cs is None:

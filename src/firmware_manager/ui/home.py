@@ -734,7 +734,17 @@ class TargetPanel(QFrame):
         btns.addWidget(self.load_btn, 1)
         lay.addLayout(btns)
         self._back = ""
+        self.setContextMenuPolicy(Qt.CustomContextMenu)   # right-click: copy what the car runs
+        self.customContextMenuRequested.connect(self._menu)
         self.refresh()
+
+    def _menu(self, _pos) -> None:
+        from PySide6.QtGui import QCursor, QGuiApplication
+
+        m = QMenu(self)
+        m.addAction("Copy car state", lambda: QGuiApplication.clipboard().setText(self.state.car_summary()))
+        theme.round_menu(m)
+        m.exec(QCursor.pos())
 
     def refresh(self) -> None:
         while self.rows.count():

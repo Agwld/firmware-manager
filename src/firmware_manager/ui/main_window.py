@@ -87,6 +87,7 @@ class MainWindow(QMainWindow):
         # F5 checks GitHub and syncs; Esc (or the mouse's back button) goes back to the boards
         QShortcut(QKeySequence(Qt.Key_F5), self, self.refresh_now)
         QShortcut(QKeySequence(Qt.Key_Escape), self, self.go_home)
+        QShortcut(QKeySequence.Open, self, self._open_file)   # Ctrl+O: program a file on the open board
 
         self._update_footer()
         state.refresh_releases()
@@ -239,6 +240,11 @@ class MainWindow(QMainWindow):
             notify(self, "Nothing built yet", f"There's no build in {t.workspace}. Build it, then try again.")
             return
         self.page._flash_local(t.file)
+
+    def _open_file(self) -> None:
+        if self.stack.currentWidget() is self.page and not self.page.busy() \
+                and QApplication.activeModalWidget() is None:
+            self.page._flash_local(None)
 
     # ------------------------------------------------------------------ drag and drop
     @staticmethod

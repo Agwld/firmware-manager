@@ -1000,3 +1000,17 @@ def test_a_build_from_another_boards_repo_gets_a_note(window, srec, tmp_path, mo
                         seen.update(extra=extra))
     window.page._flash_local(fw)
     assert seen["extra"][0] == f"This looks like a {dash.name} build, not {vcu.name}."
+
+
+def test_copy_car_state_lists_every_board(window):
+    from firmware_manager.localbuild import LocalBuild
+
+    st = window.state
+    st.history.record("vcu", "v1.0.0", "VCU.srec", "x", "can", "simulated", True, "")
+    b = LocalBuild("local", "4f3e2a1bcd", "main", dirty=True, image="3fa2b1c0ffee")
+    st.history.record("dash", b.tag, "Dash.srec", "y", "can", "simulated", True, "", build=b.dumps())
+    text = st.car_summary().splitlines()
+    assert text[0].startswith("Car state, ") and text[0].endswith("No packages yet")
+    assert text[1].startswith("VCU: v1.0.0 (programmed ") and " by " in text[1]
+    assert text[2].startswith("Dashboard: Local build (4f3e2a1 with uncommitted changes on main, image 3fa2b1c0,")
+    assert len(text) == 3

@@ -171,6 +171,7 @@ class BoardPage(QWidget):
         self.file_link.setObjectName("link")
         self.file_link.setCursor(Qt.PointingHandCursor)
         self.file_link.clicked.connect(lambda: self._flash_local(None))
+        self.file_link.setToolTip("Program another build file (Ctrl+O), or drop one on this page")
         self.file_link.hide()
         buttons.addWidget(self.file_link)
         self.ws_build: Path | None = None
@@ -746,7 +747,7 @@ class BoardPage(QWidget):
             self.local_btn.setToolTip(f"{found.name}, built {ago(built)}\n{found}")
         else:
             self.local_btn.setText("Program a local build")
-            self.local_btn.setToolTip("")
+            self.local_btn.setToolTip("Pick a build file (Ctrl+O), or drop one on this page")
         self.file_link.setVisible(bool(found))
 
     def _flash_local(self, path: Path | None = None) -> None:
