@@ -9,7 +9,7 @@ from ..config import APP_NAME, KNOWN_CAN_DEVICES, TRANSPORTS
 from . import terms, theme
 from .batch import BatchFlashDialog
 from .board_page import BoardPage
-from .chrome import Background, Footer, Header, ResizeGrips, ThemeFade, WindowEdge
+from .chrome import Background, Footer, Header, ResizeGrips, ThemeFade, Toast, WindowEdge
 from .dialogs import BoardDialog, HistoryDialog, SettingsDialog, SuitesDialog
 from .home import HomePage
 from .libraries import LibrariesPage
@@ -52,6 +52,7 @@ class MainWindow(QMainWindow):
         cl.addWidget(self.stack, 1)
         cl.addWidget(self.footer)
         self.setCentralWidget(central)
+        self.toast = Toast(central, self.footer)
         self.edge = WindowEdge(central)
         self.edge.setup()
         self.grips = ResizeGrips(self)
@@ -85,6 +86,8 @@ class MainWindow(QMainWindow):
     def resizeEvent(self, e):
         super().resizeEvent(e)
         self.grips.place()
+        if hasattr(self, "toast") and self.toast.isVisible():
+            self.toast.place()
 
     def changeEvent(self, e):
         super().changeEvent(e)
@@ -102,9 +105,18 @@ class MainWindow(QMainWindow):
             self.page.reload()
         self._update_footer()
 
+    # routine news stays in the footer's tooltip; anything someone should act on pops up
+    QUIET = ("Shared ", "Synced:", "Downloading ")
+
     def _toast(self, text: str) -> None:
         self.footer.target.setToolTip(text)
         self.footer.sync.setToolTip(text)
+        if not text or text.startswith(self.QUIET) or " is now running " in text:
+            return   # the program dialog already said how it went
+        if self.toast.isVisible() and self.toast.text == text:
+            self.toast.timer.start()   # same news again (e.g. every board offline): don't flicker
+            return
+        self.toast.show_text(text)
 
     def _update_footer(self) -> None:
         s = self.state.settings

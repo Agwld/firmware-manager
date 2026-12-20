@@ -749,3 +749,19 @@ def test_failed_programming_offers_try_again_in_the_same_dialog(window, qtbot, s
     page._program("a local build", None, make)
     assert seen["after_fail"] == ("Try again", "Close", True)
     assert seen["after_retry"] == "Done"
+
+
+def test_problems_pop_up_but_routine_news_stays_quiet(window, qtbot):
+    """A conflict asks the person to redo their edit: it must be seen, not hidden in a tooltip."""
+    window.resize(1280, 800)
+    window.show()
+    qtbot.waitExposed(window)
+    window.state.message.emit("Shared suites.json updated")
+    assert not window.toast.isVisible()
+    msg = "suites.json was changed by someone else. Loaded their version; please redo your edit."
+    window.state.message.emit(msg)
+    assert window.toast.isVisible() and window.toast.text == msg
+    g = window.toast.geometry()
+    assert g.bottom() < window.footer.geometry().top() and abs(g.center().x() - window.width() // 2) <= 2
+    window.toast.dismiss()
+    qtbot.waitUntil(lambda: not window.toast.isVisible(), timeout=2000)

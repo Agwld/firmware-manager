@@ -20,6 +20,7 @@ from . import terms
 from .workers import CallJob, ReleasesJob
 
 SYNC_INTERVAL_MS = 5 * 60 * 1000
+_FRIENDLY = {BOARDS_PATH: "the board list", SUITES_PATH: f"the {terms.sets_}", LIBRARIES_PATH: "tools and libraries"}
 BUS_INTERVAL_MS = 10 * 1000
 
 
@@ -228,12 +229,13 @@ class AppState(QObject):
 
         def failed(exc: Exception) -> None:
             pushing.pop(path, None)   # don't send a queued edit on top of someone else's
+            what = _FRIENDLY.get(path, path)
             if isinstance(exc, ConflictError):
-                self.message.emit(f"{path} was changed by someone else. Loaded their version; "
-                                  "please redo your edit.")
+                self.message.emit(f"Someone else changed {what} at the same time. Their version is "
+                                  "loaded now: please make your change again.")
                 self.sync()
             else:
-                self.message.emit(f"Could not upload {path}: {exc}")
+                self.message.emit(f"Couldn't share your change to {what}: {exc}")
 
         def done(_r) -> None:
             self.message.emit(f"Shared {path} updated")

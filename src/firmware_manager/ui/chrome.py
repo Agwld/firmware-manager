@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sys
 
-from PySide6.QtCore import QEasingCurve, QPointF, QRectF, Qt, QVariantAnimation, Signal
+from PySide6.QtCore import QEasingCurve, QPointF, QRectF, Qt, QTimer, QVariantAnimation, Signal
 from PySide6.QtGui import QColor, QLinearGradient, QPainter, QPainterPath, QPen, QPixmap, QRadialGradient, QRegion
 from PySide6.QtWidgets import QHBoxLayout, QLabel, QPushButton, QWidget
 
@@ -175,6 +175,78 @@ class ThemeFade(QWidget):
         p = QPainter(self)
         p.setOpacity(self._a)
         p.drawPixmap(0, 0, self._pm)
+        p.end()
+
+
+class Toast(QWidget):
+    """A short message in a small card just above the footer, e.g. "suites.json was changed by
+    someone else". Fades in, stays a few seconds (longer for longer text), fades out; a click
+    dismisses it. Painted with an alpha, no graphics effects."""
+
+    PAD, GAP = 16, 14
+
+    def __init__(self, host: QWidget, above: QWidget):
+        super().__init__(host)
+        self.host, self.above = host, above
+        self.text = ""
+        self._a = 0.0
+        self.setCursor(Qt.PointingHandCursor)
+        self.anim = QVariantAnimation(self)
+        self.anim.setDuration(180)
+        self.anim.valueChanged.connect(self._step)
+        self.anim.finished.connect(lambda: self._a == 0.0 and self.hide())
+        self.timer = QTimer(self)
+        self.timer.setSingleShot(True)
+        self.timer.timeout.connect(self.dismiss)
+        self.hide()
+
+    def show_text(self, text: str) -> None:
+        self.text = text
+        f = self.font()
+        f.setPointSizeF(theme.BODY)
+        self.setFont(f)
+        fm = self.fontMetrics()
+        width = min(fm.horizontalAdvance(text) + 2 * self.PAD + 6, int(self.host.width() * 0.7))
+        lines = max(1, fm.boundingRect(0, 0, width - 2 * self.PAD, 1000, Qt.TextWordWrap, text).height()
+                    // fm.lineSpacing())
+        self.resize(width, lines * fm.lineSpacing() + 22)
+        self.place()
+        self.show()
+        self.raise_()
+        self._fade(1.0)
+        self.timer.start(4000 + 40 * len(text))
+
+    def place(self) -> None:
+        top = self.above.geometry().top() if self.above.isVisible() else self.host.height()
+        self.move((self.host.width() - self.width()) // 2, top - self.height() - self.GAP)
+
+    def dismiss(self) -> None:
+        self.timer.stop()
+        self._fade(0.0)
+
+    def _fade(self, to: float) -> None:
+        self.anim.stop()
+        self.anim.setStartValue(self._a)
+        self.anim.setEndValue(to)
+        self.anim.start()
+
+    def _step(self, v) -> None:
+        self._a = float(v)
+        self.update()
+
+    def mousePressEvent(self, _e):
+        self.dismiss()
+
+    def paintEvent(self, _e):
+        P = theme.P
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setOpacity(self._a)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(P.button if P.dark else P.fg))
+        p.drawRoundedRect(QRectF(self.rect()), 6, 6)
+        p.setPen(QColor(P.fg if P.dark else "#ffffff"))
+        p.drawText(self.rect().adjusted(self.PAD, 0, -self.PAD, 0), Qt.AlignCenter | Qt.TextWordWrap, self.text)
         p.end()
 
 
