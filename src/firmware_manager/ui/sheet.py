@@ -280,7 +280,11 @@ class Sheet(QDialog):
         """Size and place the sheet before it's on screen, and start it invisible: showing it
         first and resizing after was the split-second glitchy window."""
         self.ensurePolished()
-        self.layout().activate()
+        for w in self.findChildren(QWidget):   # styled sizes (fonts, padding) before measuring
+            w.ensurePolished()
+        for lay in self.findChildren(QVBoxLayout) + self.findChildren(QGridLayout) + [self.layout()]:
+            lay.invalidate()
+            lay.activate()
         self.adjustSize()
         par = self.parentWidget().window() if self.parentWidget() else None
         if par is not None:
@@ -320,9 +324,10 @@ class Sheet(QDialog):
 
     def showEvent(self, e):
         super().showEvent(e)
+        size = self.size()
         self.adjustSize()  # wrapped labels know their real height once the dialog has a width
         par = self.parentWidget().window() if self.parentWidget() else None
-        if par is not None:
+        if par is not None and self.size() != size:
             c = par.geometry().center()
             self.move(c.x() - self.width() // 2, c.y() - self.height() // 2)
         self._fade = QPropertyAnimation(self, b"windowOpacity", self)

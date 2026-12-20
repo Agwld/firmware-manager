@@ -678,6 +678,7 @@ class SuitesDialog(Sheet):
         while lay.count():
             w = lay.takeAt(0).widget()
             if w:
+                w.setParent(None)   # gone now, not later, so the sheet never measures old and new rows
                 w.deleteLater()
         suites = self.state.suites.suites
         if not suites:
@@ -704,14 +705,21 @@ class SuitesDialog(Sheet):
             h = QHBoxLayout(acts)
             h.setContentsMargins(0, 8 if i else 0, 0, 0)
             h.addStretch()
-            if not active:
-                h.addWidget(_link_button("Make active", lambda _c=False, sid=s.id: self._activate(sid)))
+            make = _link_button("Make active", lambda _c=False, sid=s.id: self._activate(sid))
+            sp = make.sizePolicy()
+            sp.setRetainSizeWhenHidden(True)   # Edit and Delete stay put when a package becomes active
+            make.setSizePolicy(sp)
+            make.setVisible(not active)
+            h.addWidget(make)
             h.addWidget(_link_button("Edit", lambda _c=False, sid=s.id: self._edit(sid)))
             h.addWidget(_link_button("Delete", lambda _c=False, sid=s.id: self._delete(sid)))
             lay.addWidget(info, i, 0)
             lay.addWidget(acts, i, 1)
         lay.setColumnMinimumWidth(0, 0)
-        self.adjustSize()
+        if self.isVisible():   # grow if a package was added, never shrink under the mouse
+            self.layout().activate()
+            if self.sizeHint().height() > self.height():
+                self.resize(self.width(), self.sizeHint().height())
 
     def _open_editor(self, suite: Suite) -> None:
         dlg = SuiteEditor(suite, self.state.boards, self.state.releases, self)
@@ -760,7 +768,7 @@ class HistoryDialog(Sheet):
     def __init__(self, state, parent=None):
         super().__init__("Flash history", "Every flash on every board, from every PC.", parent=parent, width=900)
         self.state = state
-        self.resize(940, 600)
+        self.setMinimumSize(940, 600)   # its final size from the start, so nothing resizes as it opens
         names = {b.id: b.name for b in state.boards}
         recs = state.history.recent(1000)
         box = Section()
@@ -773,9 +781,11 @@ class HistoryDialog(Sheet):
         self.table.setSelectionMode(QTableWidget.NoSelection)
         self.table.setFocusPolicy(Qt.NoFocus)
         self.table.horizontalHeader().setDefaultAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+        self.table.setUpdatesEnabled(False)
         for i, r in enumerate(recs):
+            version, tip, _st = state.describe(r)   # what the build is called now (tag, commit, local)
             vals = [r.finished_at.astimezone().strftime("%d %b %Y  %H:%M"), names.get(r.board_id, r.board_id),
-                    r.tag, "Verified" if r.success else "Failed",
+                    version, "Verified" if r.success else "Failed",
                     dict(TRANSPORTS).get(r.transport, r.transport), r.user, r.message]
             for c, v in enumerate(vals):
                 it = QTableWidgetItem(v)
@@ -784,10 +794,11 @@ class HistoryDialog(Sheet):
                 elif c not in (1, 2):
                     it.setForeground(QColor(theme.P.muted))
                 if c == 2:
-                    it.setToolTip(f"SHA-256 {r.sha256}")
+                    it.setToolTip(tip or f"SHA-256 {r.sha256}")
                 if c == 5:
                     it.setToolTip(f"{r.user} on {r.host}")
                 self.table.setItem(i, c, it)
+        self.table.setUpdatesEnabled(True)
         self.table.resizeColumnsToContents()
         self.table.horizontalHeader().setSectionResizeMode(6, QHeaderView.Stretch)
         self.table.setMinimumHeight(380)
