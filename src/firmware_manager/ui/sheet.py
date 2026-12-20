@@ -435,6 +435,7 @@ class SafetyOrLog(QWidget):
     def begin(self) -> None:
         self.log.clear()
         self.bar.setValue(0)
+        self._phase = None
         if hasattr(self, "phase"):   # a second attempt starts clean
             self.phase.setStyleSheet("")
             self.phase.setText("Starting…")
@@ -442,8 +443,20 @@ class SafetyOrLog(QWidget):
         self.stack.setCurrentIndex(1)
 
     def progress(self, phase: str, pct: int) -> None:
+        import time
+
+        now = time.monotonic()
+        if phase != getattr(self, "_phase", None) or pct < getattr(self, "_last_pct", 0):
+            self._phase, self._t0 = phase, now   # each phase (download, erase, program) times itself
+        self._last_pct = pct
         self.phase.setText(phase)
-        self.pct.setText(f"{pct}%")
+        left = ""
+        elapsed = now - self._t0
+        if 8 <= pct < 100 and elapsed > 2:   # enough to go on: say roughly how long is left
+            secs = elapsed * (100 - pct) / pct
+            left = f"  ·  about {max(1, round(secs))} s left" if secs < 90 else \
+                f"  ·  about {round(secs / 60)} min left"
+        self.pct.setText(f"{pct}%{left}")
         self.bar.setValue(pct)
 
     def result(self, ok: bool, text: str) -> None:

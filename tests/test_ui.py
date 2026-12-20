@@ -835,3 +835,21 @@ def test_program_your_build_from_the_board_tile(window, tmp_path, srec, monkeypa
     monkeypatch.setattr(window.page, "_flash_local", lambda path=None: seen.append(path))
     window.home.program_build.emit("vcu")
     assert window.page.board_id == "vcu" and seen == [fw]
+
+
+def test_progress_says_roughly_how_long_is_left(qtbot, monkeypatch):
+    import time
+
+    from firmware_manager.ui.sheet import SafetyOrLog
+
+    box = SafetyOrLog(400)
+    qtbot.addWidget(box)
+    box.begin()
+    clock = [100.0]
+    monkeypatch.setattr(time, "monotonic", lambda: clock[0])
+    box.progress("Programming", 1)
+    clock[0] += 10
+    box.progress("Programming", 50)
+    assert box.pct.text() == "50%  ·  about 10 s left"
+    box.progress("Verifying", 10)   # a new phase times itself
+    assert box.pct.text() == "10%"
