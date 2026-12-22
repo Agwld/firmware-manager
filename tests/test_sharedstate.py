@@ -71,3 +71,27 @@ def test_unchanged_files_not_redownloaded(tmp_path):
     r1.sync(h1)
     r1.push_file("suites", SUITES_PATH, '{"suites": [], "active_id": ""}', "Add suites")
     assert r1.sync(h1).suites_text is None
+
+
+def test_empty_repo_reads_as_empty_not_missing(tmp_path):
+    gh = FakeGitHub()   # no commits yet: the tree answers 409, the repo itself must still be found
+    _h, r = pc(gh, tmp_path, "pc")
+    assert r.tree() == {}
+
+
+@pytest.mark.parametrize("setup, says", [
+    (dict(visible=False), "signed in as ann, who can't see team/state. The repo owner must add ann"),
+    (dict(push=False), "signed in as ann, who can read team/state but not write to it"),
+    (dict(scopes="read:user"), "signed in as ann, but the sign-in has no private repo access"),
+])
+def test_access_errors_name_the_account_and_what_it_lacks(tmp_path, setup, says):
+    from firmware_manager.sharedstate import SyncError
+
+    gh = FakeGitHub()
+    for k, v in setup.items():
+        setattr(gh, k, v)
+    h, r = pc(gh, tmp_path, "pc")
+    r.s.headers["Authorization"] = "Bearer x"
+    h.record("vcu", "v1.0.0", "VCU.srec", "abc", "can", "libopenblt", True)
+    with pytest.raises(SyncError, match=says.replace("(", r"\(")):
+        r.sync(h)

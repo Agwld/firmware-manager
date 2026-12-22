@@ -93,14 +93,53 @@ class StateRepo:
 
     # ------------------------------------------------------------------ low level
     def _url(self, path: str) -> str:
-        return f"{API}/repos/{self.repo}/{path}"
+        # no trailing slash for the repo itself: GitHub answers ".../repos/o/r/" with 404
+        return f"{API}/repos/{self.repo}" + (f"/{path}" if path else "")
+
+    def _who(self) -> tuple[str, str]:
+        """(login, OAuth scopes header) of the token, for saying what access is missing."""
+        if "Authorization" not in self.s.headers:
+            return "", ""
+        try:
+            r = self.s.get(f"{API}/user", timeout=self.timeout)
+        except requests.RequestException:
+            return "", ""
+        login = r.json().get("login", "") if r.ok else ""
+        return login, r.headers.get("X-OAuth-Scopes", "") if r.ok else ""
+
+    def _access_error(self, what: str, status: int) -> SyncError:
+        """Which account is signed in and what it lacks. A private repo the account can't see
+        answers 404, the same as one that doesn't exist."""
+        if "Authorization" not in self.s.headers:
+            return SyncError(f"{what}: not signed in to GitHub. {self.repo} is private.")
+        login, scopes = self._who()
+        if not login:
+            return SyncError(f"{what}: GitHub rejected the sign-in (expired or revoked). Sign out in "
+                             "Settings and sign in again.")
+        granted = {s.strip() for s in scopes.split(",") if s.strip()}
+        if scopes and "repo" not in granted:   # a classic/OAuth token without private repo access
+            return SyncError(f"{what}: signed in as {login}, but the sign-in has no private repo access "
+                             f"(scopes: {scopes}). Sign out in Settings and sign in again.")
+        try:
+            repo = self.s.get(self._url(""), timeout=self.timeout)
+        except requests.RequestException:
+            repo = None
+        if repo is not None and repo.status_code == 404:
+            return SyncError(f"{what}: signed in as {login}, who can't see {self.repo}. The repo owner "
+                             f"must add {login} as a collaborator (Settings > Collaborators), then "
+                             f"{login} accepts the invite.")
+        if repo is not None and repo.ok and (repo.json().get("permissions") or {}).get("push"):
+            return SyncError(f"{what}: GitHub returned {status} for {self.repo} ({login} has write access).")
+        return SyncError(f"{what}: signed in as {login}, who can read {self.repo} but not write to it. "
+                         f"The repo owner must give {login} write access.")
 
     def _check(self, resp: requests.Response, what: str) -> None:
-        if resp.status_code in (401, 403):
-            raise SyncError(f"{what}: GitHub refused access ({resp.status_code}). The account needs "
-                            "write access to the state repo.")
+        if resp.status_code == 401:
+            raise self._access_error(what, 401)
+        if resp.status_code == 403 and "rate limit" not in resp.text.lower():
+            raise self._access_error(what, 403)
         if resp.status_code == 404:
-            raise SyncError(f"{what}: {self.repo} not found, or no access.")
+            raise self._access_error(what, 404)
         if resp.status_code in (409, 422) and "sha" in resp.text:
             raise ConflictError(f"{what}: changed on another PC")
         if not resp.ok:
