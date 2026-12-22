@@ -175,7 +175,6 @@ class MainWindow(QMainWindow):
             self.footer.bus.setText(f"{s.serial_port} · {s.serial_baud} baud")
         else:
             self.footer.bus.setText("USB")
-        self.footer.target.setText(self.state.car_state_text())
 
     def set_mode(self, mode: str) -> None:
         self.state.settings.theme = mode
@@ -204,10 +203,12 @@ class MainWindow(QMainWindow):
             return
         self.home.refresh_all()
         self.stack.setCurrentWidget(self.home)
+        self.header.set_active(None)
 
     def open_board(self, board_id: str) -> None:
         self.page.show_board(board_id)
         self.stack.setCurrentWidget(self.page)
+        self.header.set_active(None)
 
     def program_build(self, board_id: str) -> None:
         self.open_board(board_id)
@@ -327,11 +328,13 @@ class MainWindow(QMainWindow):
         if self.page.busy():
             return
         self.stack.setCurrentWidget(self.bootloaders)
+        self.header.set_active("bootloaders")
 
     def open_team(self) -> None:
         if self.page.busy() or not self.state.can("admin"):
             return
         self.stack.setCurrentWidget(self.team)
+        self.header.set_active("team")
 
     def _apply_role(self) -> None:
         """Show only what the signed-in person's role allows."""
@@ -345,6 +348,7 @@ class MainWindow(QMainWindow):
         if not self.state.library_info:
             self.state.refresh_libraries()
         self.stack.setCurrentWidget(self.libraries)
+        self.header.set_active("libraries")
 
     def open_packages(self) -> None:
         dlg = SuitesDialog(self.state, self)

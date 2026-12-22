@@ -58,26 +58,7 @@ class LibraryRow(QFrame):
             latest = QLabel(f"<span style='color:{P.fg}; font-weight:600'>{info.latest_commit[:7]}</span>"
                             f"<span style='color:{P.muted}'>&nbsp;&nbsp;{info.latest_message} · {_day(info.latest_date)}</span>")
             left.addWidget(latest)
-        used = QLabel(self._used_text(st, info))
-        used.setWordWrap(True)
-        left.addSpacing(4)
-        left.addWidget(used)
-        for text in self._notes(st, info):
-            note = QLabel(text)
-            note.setObjectName("amberNote")
-            note.setWordWrap(True)
-            left.addWidget(note)
-        for m in (info.mismatches if info else []):
-            row = QHBoxLayout()
-            row.setSpacing(8)
-            n = len(m.messages)
-            note = QLabel(f"{self._names(st, m.boards[0])} and {self._names(st, m.boards[1])} are built with "
-                          f"different definitions: {n} message{'s' if n != 1 else ''} differ.")
-            note.setObjectName("amberNote")
-            note.setWordWrap(True)
-            row.addWidget(note, 1)
-            row.addWidget(_link("Show", lambda _=False, m=m: MismatchSheet(st, lib, m, self).exec()))
-            left.addLayout(row)
+        self._board_rows(st, lib, info, left)
         lay.addLayout(left, 1)
 
         right = QHBoxLayout()
@@ -89,44 +70,66 @@ class LibraryRow(QFrame):
         lay.addLayout(right)
         lay.setAlignment(right, Qt.AlignTop)
 
+    def _board_rows(self, st, lib, info, left) -> None:
+        """One row per board that uses the library, each with one status, then any problems."""
+        P = theme.P
+        left.addSpacing(8)
+        if info is None:
+            wait = QLabel("Checking which boards use it…")
+            wait.setObjectName("muted")
+            left.addWidget(wait)
+            return
+        if not info.used_by:
+            none = QLabel("Not used by any board")
+            none.setObjectName("muted")
+            left.addWidget(none)
+
+        def row(name: str, detail: str, chip: str, key: str, action=None):
+            w = QWidget()
+            h = QHBoxLayout(w)
+            h.setContentsMargins(0, 7, 0, 7)
+            h.setSpacing(14)
+            n = QLabel(name)
+            n.setFixedWidth(150)
+            n.setStyleSheet(f"color:{P.fg}; font-weight:600;")
+            h.addWidget(n)
+            d = QLabel(detail)
+            d.setStyleSheet(f"color:{P.muted};")
+            h.addWidget(d, 1)
+            if action:
+                h.addWidget(action)
+            c = QLabel(theme.chip_html(chip, key) if key != "plain" else chip)
+            c.setTextFormat(Qt.RichText)
+            if key == "plain":
+                c.setStyleSheet(f"color:{P.muted};")
+            h.addWidget(c)
+            w.setStyleSheet(f"QWidget#r{{border-top:1px solid {P.line};}}")
+            w.setObjectName("r")
+            left.addWidget(w)
+
+        for u in info.used_by:
+            b = st.board(u.board_id)
+            detail = "  ·  ".join(x for x in (u.where, u.pinned[:7]) if x)
+            name = b.name if b else u.board_id
+            if u.ahead and u.behind:
+                row(name, detail + f"  ·  {u.ahead} unmerged", f"{u.behind} behind", "failed")
+            elif u.ahead:
+                row(name, detail, f"{u.ahead} unmerged", "local")
+            elif u.behind:
+                row(name, detail, f"{u.behind} behind", "failed")
+            else:
+                row(name, detail, "Up to date", "plain")
+        for m in info.mismatches:
+            show = _link("Show", lambda _=False, m=m: MismatchSheet(st, lib, m, self).exec())
+            row(f"{self._names(st, m.boards[0])} ↔ {self._names(st, m.boards[1])}", "CAN definitions",
+                f"{len(m.messages)} message{'s differ' if len(m.messages) != 1 else ' differs'}", "local", show)
+        if info.stale_generated:
+            row("Generated code", "default branch", "Older than DBC", "local")
+
     @staticmethod
     def _names(st: AppState, ids) -> str:
         names = [(st.board(i).name if st.board(i) else i) for i in ids]
         return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
-
-    @staticmethod
-    def _notes(st: AppState, info) -> list[str]:
-        if info is None:
-            return []
-        out = []
-        if info.stale_generated:
-            out.append("Generated code is older than the DBC files on the default branch.")
-        return out
-
-    @staticmethod
-    def _used_text(st: AppState, info) -> str:
-        P = theme.P
-        if info is None:
-            return f"<span style='color:{P.muted}'>Checking which boards use it…</span>"
-        if not info.used_by:
-            return f"<span style='color:{P.muted}'>Not used by any board</span>"
-        parts = []
-        for u in info.used_by:
-            b = st.board(u.board_id)
-            name = b.name if b else u.board_id
-            bits = []
-            if u.ahead:
-                bits.append(f"<span style='color:{theme.amber()}'>{u.pinned[:7]}, {u.ahead} unmerged "
-                            f"commit{'s' if u.ahead != 1 else ''}</span>")
-            if u.behind == 0 and not u.ahead:
-                bits.append(f"<span style='color:{theme.GOOD}'>up to date</span>")
-            elif u.behind:
-                bits.append(f"<span style='color:{theme.BAD}'>{u.behind} commit{'s' if u.behind != 1 else ''} behind</span>")
-            elif u.behind is None:
-                bits.append(f"<span style='color:{P.muted}'>{u.pinned[:7] or 'unknown'}</span>")
-            where = f"<span style='color:{P.muted}'> ({u.where})</span>" if u.where else ""
-            parts.append(f"<span style='color:{P.fg}; font-weight:500'>{name}</span>{where} " + ", ".join(bits))
-        return f"<span style='color:{P.muted}'>Used by&nbsp;&nbsp;</span>" + "&nbsp;&nbsp;·&nbsp;&nbsp;".join(parts)
 
 
 class LibrariesPage(QWidget):

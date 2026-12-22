@@ -73,11 +73,10 @@ def test_car_state_against_packages(window):
     st.suites_edited()
     assert panel.name.text() == "Changed since FSG Endurance"
     assert panel.load_btn.text() == "Back to FSG Endurance"
-    assert window.footer.target.text() == "Changed since FSG Endurance"
+    assert window.footer.target.text() == ""   # shown once, in the panel, not again in the footer
     st.history.record("vcu", "v1.0.0", "VCU.srec", "x", "can", "simulated", True)
     st.history_changed.emit("vcu")
     assert panel.name.text() == "FSG Endurance" and panel.sub.text() == "The car matches this package"
-    assert window.footer.target.text() == "Car matches FSG Endurance"
 
 
 def test_planner_offers_local_builds_from_testing(window):
@@ -321,7 +320,9 @@ def test_tools_and_libraries_page(window):
     QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
     rows = window.libraries.host.findChildren(LibraryRow)
     assert len(rows) == 2
-    assert "3 commits behind" in LibraryRow._used_text(st, st.library_info["rtcan"])
+    from PySide6.QtWidgets import QLabel
+    texts = " | ".join(w.text() for w in window.libraries.host.findChildren(QLabel))
+    assert "3 behind" in texts
 
 
 def test_libraries_show_dbc_mismatches_and_unlisted_repos(window):
@@ -329,7 +330,6 @@ def test_libraries_show_dbc_mismatches_and_unlisted_repos(window):
     from PySide6.QtWidgets import QLabel, QPushButton
 
     from firmware_manager.libraries import LibraryInfo, Mismatch, Usage
-    from firmware_manager.ui.libraries import LibraryRow
 
     st = window.state
     st.library_info = {"can-defs": LibraryInfo(
@@ -341,10 +341,11 @@ def test_libraries_show_dbc_mismatches_and_unlisted_repos(window):
     st.libraries_changed.emit()
     QCoreApplication.sendPostedEvents(None, QEvent.DeferredDelete)
     texts = [w.text() for w in window.libraries.host.findChildren(QLabel)]
-    assert "VCU and Dashboard are built with different definitions: 1 message differ." in texts
-    assert "Generated code is older than the DBC files on the default branch." in texts
-    used = LibraryRow._used_text(st, st.library_info["can-defs"])
-    assert "(on the car)" in used and "48b8828, 4 unmerged commits" in used and "3 commits behind" in used
+    joined = " | ".join(texts)
+    assert "VCU ↔ Dashboard" in texts and "1 message differs" in joined   # one row per mismatch
+    assert "Generated code" in texts and "Older than DBC" in joined
+    assert "on the car  ·  48b8828" in texts and "4 unmerged" in joined
+    assert "newest build  ·  6e23d2f" in texts and "3 behind" in joined
     assert any(t.startswith("lvgl/lvgl") for t in texts)
     add = [b for b in window.libraries.host.findChildren(QPushButton) if b.text() == "Add"]
     add[-1].click()

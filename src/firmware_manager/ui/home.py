@@ -6,8 +6,8 @@ from __future__ import annotations
 import zlib
 from datetime import datetime, timezone
 
-from PySide6.QtCore import QByteArray, QEasingCurve, QPropertyAnimation, QRectF, Qt, QVariantAnimation, Signal
-from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtCore import QPointF, QByteArray, QEasingCurve, QPropertyAnimation, QRectF, Qt, QVariantAnimation, Signal
+from PySide6.QtGui import QLinearGradient, QRadialGradient, QColor, QFont, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (
     QFrame, QGridLayout, QHBoxLayout, QLabel, QMenu, QPushButton,
@@ -177,6 +177,24 @@ class RailHost(QWidget):
 _art_cache: dict[tuple, QPixmap] = {}
 
 
+def paint_glow(p: QPainter, rect: QRectF) -> None:
+    """A soft pool of light behind a board, so the PCB stands out from the card."""
+    c = rect.center()
+    g = QRadialGradient(c.x(), c.y() + rect.height() * 0.05, rect.width() * 0.5)
+    if theme.P.dark:
+        g.setColorAt(0.0, QColor(225, 232, 245, 62))
+        g.setColorAt(0.45, QColor(200, 210, 230, 22))
+    else:
+        g.setColorAt(0.0, QColor(255, 255, 255, 230))
+        g.setColorAt(0.45, QColor(220, 230, 255, 90))
+    g.setColorAt(1.0, QColor(0, 0, 0, 0))
+    p.save()
+    p.setPen(Qt.NoPen)
+    p.setBrush(g)
+    p.drawEllipse(QRectF(c.x() - rect.width() / 2, c.y() - rect.height() * 0.62, rect.width(), rect.height() * 1.24))
+    p.restore()
+
+
 def paint_board_art(p: QPainter, rect: QRectF, board: Board | None) -> None:
     """The board's picture, rendered once per size and kept (painting it fresh was slow)."""
     dpr = (p.device().devicePixelRatioF() if p.device() else 1.0) * p.transform().m11()
@@ -322,6 +340,14 @@ class BoardCard(Card):
         P = theme.P
         p = self._painter()
         r = self._frame(p)
+        paint_glow(p, QRectF(r.x() + 8, r.y() + 14, r.width() - 16, 140))
+        if P.dark:   # brighter top edge, as if lit from above
+            lg = QLinearGradient(r.left(), 0, r.right(), 0)
+            lg.setColorAt(0, QColor(255, 255, 255, 0))
+            lg.setColorAt(0.5, QColor(255, 255, 255, 60))
+            lg.setColorAt(1, QColor(255, 255, 255, 0))
+            p.setPen(QPen(lg, 1))
+            p.drawLine(QPointF(r.left() + 6, r.top() + 0.5), QPointF(r.right() - 6, r.top() + 0.5))
         paint_board_art(p, QRectF(r.x() + 8, r.y() + 14, r.width() - 16, 140), self.board)
 
         presence = self.state.presence(self.board.id)
@@ -358,22 +384,27 @@ class BoardCard(Card):
         if version.startswith("local:"):   # the chip says what it is; show the base commit
             version = version[len("local:"):].replace("+modified", "").replace("unknown", "—")
         text, key = getattr(self, "_chip", None) or self.chip()
+        # the version has its own line, so it's never cut short; colour is kept for problems
+        p.drawText(QRectF(x, 212, w, 20), Qt.AlignLeft | Qt.AlignVCenter,
+                   p.fontMetrics().elidedText(version, Qt.ElideRight, int(w)))
         cf = QFont(f)
         cf.setPointSizeF(theme.SMALL)
-        cf.setWeight(QFont.DemiBold)
-        p.setFont(cf)
-        cw = p.fontMetrics().horizontalAdvance(text) + 20
-        chip = QRectF(r.right() - 18 - cw, 222, cw, 24)
-        p.setFont(f)
-        p.drawText(QRectF(x, 222, chip.left() - x - 8, 24), Qt.AlignLeft | Qt.AlignVCenter,
-                   p.fontMetrics().elidedText(version, Qt.ElideRight, int(chip.left() - x - 8)))
-        bg, fg = theme.chip_colors(key)
-        p.setPen(Qt.NoPen)
-        p.setBrush(theme.qcolor(bg))
-        p.drawRoundedRect(chip, 3, 3)
-        p.setFont(cf)
-        p.setPen(QColor(fg))
-        p.drawText(chip, Qt.AlignCenter, text)
+        if key in ("ok", "na", ""):
+            p.setFont(cf)
+            p.setPen(QColor(P.muted))
+            p.drawText(QRectF(x, 234, w, 18), Qt.AlignLeft | Qt.AlignVCenter,
+                       p.fontMetrics().elidedText(text, Qt.ElideRight, int(w)))
+        else:
+            cf.setWeight(QFont.DemiBold)
+            p.setFont(cf)
+            cw = min(p.fontMetrics().horizontalAdvance(text) + 18, w)
+            chip = QRectF(x, 233, cw, 21)
+            bg, fg = theme.chip_colors(key)
+            p.setPen(Qt.NoPen)
+            p.setBrush(theme.qcolor(bg))
+            p.drawRoundedRect(chip, 3, 3)
+            p.setPen(QColor(fg))
+            p.drawText(chip, Qt.AlignCenter, text)
         p.end()
 
     def mouseReleaseEvent(self, e):
@@ -635,7 +666,7 @@ def hairline() -> QFrame:
 class RecentPanel(QFrame):
     open_history = Signal()
     open_board = Signal(str)
-    ROWS = 4
+    ROWS = 6
 
     def __init__(self, state: AppState):
         super().__init__()

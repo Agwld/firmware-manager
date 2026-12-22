@@ -282,14 +282,14 @@ class Logo(QLabel):
 
 
 class ModeSwitch(QWidget):
-    """Two-segment Light | Dark pill."""
+    """Light or dark mode: one icon, a moon in dark mode and a sun in light; click to switch."""
 
     changed = Signal(str)
 
     def __init__(self, mode: str):
         super().__init__()
         self.mode = mode
-        self.setFixedSize(104, 30)
+        self.setFixedSize(30, 30)
         self.setCursor(Qt.PointingHandCursor)
         self.setToolTip("Light or dark mode")
 
@@ -298,30 +298,35 @@ class ModeSwitch(QWidget):
         self.update()
 
     def mousePressEvent(self, e):
-        mode = "light" if e.position().x() < self.width() / 2 else "dark"
-        if mode != self.mode:
-            self.mode = mode
-            self.changed.emit(mode)
-            self.update()
+        self.mode = "light" if self.mode == "dark" else "dark"
+        self.changed.emit(self.mode)
+        self.update()
 
     def paintEvent(self, _e):
         P = theme.P
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         r = QRectF(self.rect())
+        # one small icon: a moon in dark mode, a sun in light
+        from PySide6.QtGui import QPainterPath
+        c = r.center()
         p.setPen(Qt.NoPen)
-        p.setBrush(QColor(P.toggle))
-        p.drawRoundedRect(r, 4, 4)
-        half = r.width() / 2
-        on = QRectF(3 if self.mode == "light" else half, 3, half - 3, r.height() - 6)
-        p.setBrush(QColor(P.toggle_on))
-        p.drawRoundedRect(on, 3, 3)
-        f = p.font()
-        f.setPointSizeF(theme.SMALL)
-        p.setFont(f)
-        for i, (label, m) in enumerate((("Light", "light"), ("Dark", "dark"))):
-            p.setPen(QColor(P.fg if self.mode == m else P.muted))
-            p.drawText(QRectF(i * half, 0, half, r.height()), Qt.AlignCenter, label)
+        p.setBrush(QColor(P.muted))
+        if self.mode == "dark":
+            moon = QPainterPath()
+            moon.addEllipse(c, 7.5, 7.5)
+            cut = QPainterPath()
+            cut.addEllipse(c + QPointF(4.5, -3.5), 6.5, 6.5)
+            p.drawPath(moon.subtracted(cut))
+        else:
+            p.drawEllipse(c, 4.2, 4.2)
+            import math
+            pen = QPen(QColor(P.muted), 1.6)
+            pen.setCapStyle(Qt.RoundCap)
+            p.setPen(pen)
+            for i in range(8):
+                a = i * math.pi / 4
+                p.drawLine(c + QPointF(math.cos(a) * 7, math.sin(a) * 7), c + QPointF(math.cos(a) * 9.5, math.sin(a) * 9.5))
         p.end()
 
 
@@ -434,6 +439,13 @@ class Header(CarbonBar):
         self.switch.update()
         self.update()
 
+
+    def set_active(self, key: str | None) -> None:
+        """Underline the page that's open (None on home and board pages)."""
+        for k, b in self.buttons.items():
+            b.setObjectName("navOn" if k == key else "nav")
+            b.style().unpolish(b)
+            b.style().polish(b)
 
     def show_link(self, key: str, on: bool) -> None:
         """Show or hide a nav link, with its gap, so the others close up."""

@@ -220,6 +220,8 @@ QPushButton#link {{ border: none; background: transparent; padding: 4px 6px; col
 QPushButton#link:hover {{ color: {P.fg}; background: transparent; }}
 QPushButton#nav {{ border: none; background: transparent; padding: 4px 4px; color: {P.muted}; font-weight: 500; }}
 QPushButton#nav:hover {{ color: {P.fg}; background: transparent; }}
+QPushButton#navOn {{ border: none; border-bottom: 2px solid {accent_text()}; border-radius: 0; background: transparent;
+    padding: 4px 4px 2px 4px; color: {P.fg}; font-weight: 600; }}
 QPushButton#arrow {{ background: {P.button}; border-radius: 4px;
     padding: 0; min-width: 28px; max-width: 28px; min-height: 28px; max-height: 28px; font-size: {SUB}pt; }}
 QPushButton#arrow:disabled {{ color: {P.line}; background: transparent; }}
@@ -322,6 +324,8 @@ def apply_palette(app) -> None:  # kept for older callers
 
 def accent_text() -> str:
     """The accent for text and outlines: the brand blue, lightened on dark backgrounds."""
+    if P.dark:
+        return "#6f9bff"
     return ACCENT
 
 

@@ -18,7 +18,7 @@ from ..image import ImageError
 from ..localbuild import LocalBuild, inspect, latest_build, owner_board
 from ..status import latest_release
 from . import theme
-from .home import ago, board_chip, day, paint_board_art, when
+from .home import ago, board_chip, day, paint_board_art, paint_glow, when
 from .state import AppState
 from .program_sheet import ProgramSheet
 from .sheet import Section, Sheet, notify
@@ -81,6 +81,7 @@ class BoardArt(QWidget):
     def paintEvent(self, _e):
         p = QPainter(self)
         p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
+        paint_glow(p, QRectF(self.rect()))
         paint_board_art(p, QRectF(self.rect()), self.board)
         p.end()
 
@@ -131,10 +132,8 @@ class BoardPage(QWidget):
         self.hero_box = QFrame()
         self.hero_box.setObjectName("panel")
         hero = QHBoxLayout(self.hero_box)
-        hero.setContentsMargins(24, 22, 28, 22)
+        hero.setContentsMargins(40, 22, 28, 22)
         hero.setSpacing(30)
-        self.art_holder = QVBoxLayout()
-        hero.addLayout(self.art_holder)
         info = QVBoxLayout()
         info.setSpacing(8)
         self.title = QLabel()
@@ -303,6 +302,16 @@ class BoardPage(QWidget):
             b.style().polish(b)
 
     # ------------------------------------------------------------------ data
+    def _place_art(self) -> None:
+        art = getattr(self, "_big_art", None)
+        if art is not None:
+            hb = self.hero_box
+            art.move(hb.width() - art.width() + 60, (hb.height() - art.height()) // 2 - 10)
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        self._place_art()
+
     @property
     def board(self):
         return self.state.board(self.board_id) if self.board_id else None
@@ -313,12 +322,17 @@ class BoardPage(QWidget):
         if b is None:
             self.back.emit()
             return
-        while self.art_holder.count():
-            w = self.art_holder.takeAt(0).widget()
-            if w:
-                w.deleteLater()
-        self.art_holder.addWidget(BoardArt(b), 0, Qt.AlignVCenter)
-        self.art_holder.addStretch()
+        # a big board on the right, running off the panel edge, behind the text
+        old = getattr(self, "_big_art", None)
+        if old is not None:
+            old.deleteLater()
+        art = BoardArt(b, 470, 300)
+        art.setParent(self.hero_box)
+        art.lower()
+        art.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self._big_art = art
+        self._place_art()
+        art.show()
         self.title.setText(b.name)
         bits = [b.description] if b.description else []
         bits.append(f"<a style='color:{theme.P.muted}; text-decoration:none' "
@@ -465,7 +479,7 @@ class BoardPage(QWidget):
                 tip = CHECKS_TIP[r.checks] + "\n" + tip
             if not asset:
                 for it in items[:3]:
-                    it.setForeground(QColor(theme.P.line))
+                    it.setForeground(QColor(theme.P.muted))   # failed builds stay readable
             for c, it in enumerate(items):
                 self.table.setItem(row, c, it)
         self.table.blockSignals(False)
