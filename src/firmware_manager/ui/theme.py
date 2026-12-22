@@ -372,3 +372,26 @@ def chip_html(text: str, state_value: str) -> str:
 def style_pill(label, text: str, color: str) -> None:
     """A small coloured dot followed by the status text."""
     label.setText(f'<span style="color:{color};">●</span>&nbsp;<span style="color:{P.muted};">{text}</span>')
+
+
+def install_cursor_guard(app) -> None:
+    """The hand cursor only where a click does something: a disabled button keeps the arrow,
+    and gets its hand back when it is enabled again."""
+    from PySide6.QtCore import QEvent, QObject, Qt
+    from PySide6.QtWidgets import QWidget
+
+    class Guard(QObject):
+        def eventFilter(self, obj, ev):
+            if ev.type() == QEvent.EnabledChange and isinstance(obj, QWidget):
+                if not obj.isEnabled() and obj.testAttribute(Qt.WA_SetCursor) \
+                        and obj.cursor().shape() == Qt.PointingHandCursor:
+                    obj.setProperty("_hand", True)
+                    obj.setCursor(Qt.ArrowCursor)
+                elif obj.isEnabled() and obj.property("_hand"):
+                    obj.setProperty("_hand", False)
+                    obj.setCursor(Qt.PointingHandCursor)
+            return False
+
+    if getattr(app, "_cursor_guard", None) is None:
+        app._cursor_guard = Guard(app)
+        app.installEventFilter(app._cursor_guard)

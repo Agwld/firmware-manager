@@ -14,7 +14,7 @@ from . import terms, theme
 from .batch import BatchFlashDialog
 from .board_page import BoardPage
 from .chrome import Background, Footer, Header, ResizeGrips, ThemeFade, Toast, WindowEdge
-from .dialogs import BoardDialog, HistoryDialog, SettingsDialog, SuitesDialog
+from .dialogs import BoardDialog, SettingsDialog
 from .home import BoardCard, HomePage
 from .libraries import LibrariesPage
 from .sheet import notify
@@ -30,6 +30,7 @@ class MainWindow(QMainWindow):
         self.resize(1280, 800)
         self.setMinimumSize(980, 680)
         theme.apply(QApplication.instance(), state.settings.theme)
+        theme.install_cursor_guard(QApplication.instance())
 
         self.header = Header([("packages", terms.SETS), ("libraries", "Tools and libraries"),
                               ("bootloaders", "Bootloaders"), ("history", "History"), ("team", "Team"),
@@ -55,6 +56,14 @@ class MainWindow(QMainWindow):
         self.team = TeamPage(state)
         self.team.back.connect(self.go_home)
         self.stack.addWidget(self.team)
+        from .pages import HistoryPage, PackagesPage
+        self.packages = PackagesPage(state)
+        self.packages.back.connect(self.go_home)
+        self.packages.load.connect(self.load_package)
+        self.stack.addWidget(self.packages)
+        self.history = HistoryPage(state)
+        self.history.back.connect(self.go_home)
+        self.stack.addWidget(self.history)
         state.team_changed.connect(self._apply_role)
         self._apply_role()
         self.footer = Footer()
@@ -86,7 +95,7 @@ class MainWindow(QMainWindow):
         self.page.back.connect(self.go_home)
         self.page.edit_board.connect(self.edit_board)
         self.page.open_settings.connect(self.open_settings)
-        state.sync_status.connect(self.footer.sync.setText)
+        state.sync_status.connect(self._sync_status)
         self.footer.clicked.connect(self._footer_clicked)
         state.message.connect(self._toast)
         state.suites_changed.connect(self._update_footer)
@@ -141,9 +150,15 @@ class MainWindow(QMainWindow):
     # routine news stays in the footer's tooltip; anything someone should act on pops up
     QUIET = ("Shared ", "Synced:", "Downloading ")
 
+    def _sync_status(self, text: str) -> None:
+        """Footer sync text; the reason for a failure is on hover, and a click tries again."""
+        self.footer.sync.setText(text)
+        err = self.state.sync_error
+        self.footer.sync.setToolTip(f"{err}\nClick to try again." if err and not text.startswith(("Synced", "Syncing"))
+                                    else "Click to sync now.")
+
     def _toast(self, text: str) -> None:
         self.footer.target.setToolTip(text)
-        self.footer.sync.setToolTip(text)
         if not text or text.startswith(self.QUIET) or " is now running " in text:
             return   # the program dialog already said how it went
         if self.toast.isVisible() and self.toast.text == text:
@@ -351,13 +366,16 @@ class MainWindow(QMainWindow):
         self.header.set_active("libraries")
 
     def open_packages(self) -> None:
-        dlg = SuitesDialog(self.state, self)
-        dlg.exec()
-        if dlg.loaded:
-            self.load_package(dlg.loaded)
+        if self.page.busy():
+            return
+        self.stack.setCurrentWidget(self.packages)
+        self.header.set_active("packages")
 
     def open_history(self) -> None:
-        HistoryDialog(self.state, self).exec()
+        if self.page.busy():
+            return
+        self.stack.setCurrentWidget(self.history)
+        self.header.set_active("history")
 
     def load_package(self, suite_id: str) -> None:
         suite = self.state.suites.get(suite_id)

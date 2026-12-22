@@ -34,6 +34,11 @@ class ReleasesJob(QRunnable):
                 builds = gh.list_builds(self.board.repo)
             except Exception:
                 builds = []
+            if not builds:   # no firmware workflow: still list each branch's commits
+                try:
+                    builds = gh.list_commits(self.board.repo)
+                except Exception:
+                    builds = []
             self.signals.done.emit(self.board.id, merge_builds(rel, builds))
         except Exception as exc:  # network errors, bad token, ...
             import requests

@@ -7,7 +7,7 @@ import zlib
 from datetime import datetime, timezone
 
 from PySide6.QtCore import QPointF, QByteArray, QEasingCurve, QPropertyAnimation, QRectF, Qt, QVariantAnimation, Signal
-from PySide6.QtGui import QLinearGradient, QRadialGradient, QColor, QFont, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtGui import QImage, QLinearGradient, QRadialGradient, QColor, QFont, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (
     QFrame, QGridLayout, QHBoxLayout, QLabel, QMenu, QPushButton,
@@ -178,20 +178,23 @@ _art_cache: dict[tuple, QPixmap] = {}
 
 
 def paint_glow(p: QPainter, rect: QRectF) -> None:
-    """A soft pool of light behind a board, so the PCB stands out from the card."""
+    """A soft pool of light behind a board, so the PCB stands out from the card. The gradient
+    fades to nothing before the edge of what's painted, so there is no visible rim."""
     c = rect.center()
-    g = QRadialGradient(c.x(), c.y() + rect.height() * 0.05, rect.width() * 0.5)
+    radius = min(rect.width(), rect.height() * 1.6) * 0.55
+    g = QRadialGradient(c, radius)
     if theme.P.dark:
-        g.setColorAt(0.0, QColor(225, 232, 245, 62))
-        g.setColorAt(0.45, QColor(200, 210, 230, 22))
+        stops = ((0.0, 52), (0.35, 30), (0.7, 9), (1.0, 0))
+        base = (225, 232, 245)
     else:
-        g.setColorAt(0.0, QColor(255, 255, 255, 230))
-        g.setColorAt(0.45, QColor(220, 230, 255, 90))
-    g.setColorAt(1.0, QColor(0, 0, 0, 0))
+        stops = ((0.0, 210), (0.35, 120), (0.7, 35), (1.0, 0))
+        base = (255, 255, 255)
+    for at, alpha in stops:
+        g.setColorAt(at, QColor(*base, alpha))
     p.save()
     p.setPen(Qt.NoPen)
     p.setBrush(g)
-    p.drawEllipse(QRectF(c.x() - rect.width() / 2, c.y() - rect.height() * 0.62, rect.width(), rect.height() * 1.24))
+    p.drawRect(QRectF(c.x() - radius, c.y() - radius, radius * 2, radius * 2))
     p.restore()
 
 
@@ -217,12 +220,41 @@ def paint_board_art(p: QPainter, rect: QRectF, board: Board | None) -> None:
     p.drawPixmap(rect.topLeft(), pm)
 
 
+_trim_cache: dict = {}
+
+
+def _trimmed(pix: QPixmap) -> QPixmap:
+    """The picture without its transparent margins, so every render fills its space the same
+    way however much empty border it was exported with."""
+    if pix.isNull() or not pix.hasAlphaChannel():
+        return pix
+    img = pix.toImage().convertToFormat(QImage.Format_ARGB32)
+    w, h = img.width(), img.height()
+    step = max(1, max(w, h) // 600)   # a coarse scan is plenty for finding the edges
+    xs, ys = [], []
+    for y in range(0, h, step):
+        for x in range(0, w, step):
+            if img.pixelColor(x, y).alpha() > 16:
+                xs.append(x)
+                ys.append(y)
+    if not xs:
+        return pix
+    x0, x1 = max(0, min(xs) - step), min(w - 1, max(xs) + step)
+    y0, y1 = max(0, min(ys) - step), min(h - 1, max(ys) + step)
+    return pix.copy(x0, y0, x1 - x0 + 1, y1 - y0 + 1)
+
+
 def _paint_board_art(p: QPainter, rect: QRectF, board: Board | None, dpr: float) -> None:
     """The board's own picture (ideally a transparent 3D render), else a stand-in."""
     pix = None
     if board and board.image_path():
-        pix = QPixmap(str(board.image_path()))
+        path = board.image_path()
+        key = (str(path), path.stat().st_mtime if path.exists() else 0)
+        pix = _trim_cache.get(key)
+        if pix is None:
+            pix = _trim_cache[key] = _trimmed(QPixmap(str(path)))
     if pix and not pix.isNull():
+        rect = rect.adjusted(rect.width() * 0.04, rect.height() * 0.04, -rect.width() * 0.04, -rect.height() * 0.04)
         target = rect.size() * dpr
         scaled = pix.scaled(int(target.width()), int(target.height()), Qt.KeepAspectRatio,
                             Qt.SmoothTransformation)

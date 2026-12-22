@@ -67,6 +67,7 @@ class AppState(QObject):
         self._sync_again = False
         self.last_sync: datetime | None = None
         self.sync_error: str | None = None
+        self.sync_offline = False
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.sync)
         self.timer.start(SYNC_INTERVAL_MS)
@@ -302,8 +303,12 @@ class AppState(QObject):
             self.sync()
 
     def _on_sync_failed(self, exc: Exception) -> None:
+        import requests
+
         self._syncing = False
-        self.sync_error = str(exc)
+        self.sync_error = str(exc) or type(exc).__name__
+        # no connection at all reads as Offline; anything GitHub answered is a sync failure
+        self.sync_offline = isinstance(exc, (requests.ConnectionError, requests.Timeout))
         self._emit_sync_status()
         if self._sync_again:
             self._sync_again = False
@@ -313,7 +318,7 @@ class AppState(QObject):
         if self.shared and not self.settings.github_token:
             text = "Sign in to GitHub to sync" + (f" · {pending} waiting" if pending else "")
         elif self.sync_error:
-            text = "Offline" + (f" · {pending} record(s) waiting to upload" if pending else "")
+            text = ("Offline" if self.sync_offline else "Sync failed") + (f" · {pending} waiting" if pending else "")
         elif self.last_sync:
             text = f"Synced {self.last_sync:%H:%M}" + (f" · {pending} waiting" if pending else "")
         else:

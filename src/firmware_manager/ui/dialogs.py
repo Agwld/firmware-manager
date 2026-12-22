@@ -14,17 +14,16 @@ from pathlib import Path
 from PySide6.QtCore import QRectF, Qt, QUrl
 from PySide6.QtGui import QColor, QDesktopServices, QPainter
 from PySide6.QtWidgets import (
-    QCheckBox, QComboBox, QFileDialog, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QPushButton, QSpinBox,
-    QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget,
+    QCheckBox, QComboBox, QFileDialog, QHBoxLayout, QLabel, QLineEdit, QPushButton, QSpinBox, QVBoxLayout,
+    QWidget,
 )
 
 from ..config import (
-    CAN_ID_LAST, LINK_NAMES, KNOWN_CAN_DEVICES, Board, CanIds, Settings, can_pair_for_node, images_dir,
+    CAN_ID_LAST, KNOWN_CAN_DEVICES, Board, CanIds, Settings, can_pair_for_node, images_dir,
     user_data_dir, validate_boards,
 )
 from ..suites import IGNORE, IMAGE, Suite
 from . import terms, theme
-from .home import when
 from .sheet import Section, Segmented, Sheet, ask, notify
 from .. import github_auth
 
@@ -662,181 +661,3 @@ def _first_line_of(r) -> str:
     msg = (getattr(r, "message", "") or getattr(r, "body", "") or "").strip().splitlines()
     text = msg[0] if msg else ""
     return text if len(text) <= 48 else text[:47] + "…"
-
-
-class SuitesDialog(Sheet):
-    """Every package: load, download, edit or plan one. Packages are always made by hand,
-    before testing or after it."""
-
-    def __init__(self, state, parent=None):
-        super().__init__(f"Firmware {terms.sets_}", parent=parent, width=600)
-        self.state = state
-        self.loaded = ""   # id of a package the person chose to load
-        self.list = Section()
-        self.add(self.list)
-        admin = state.can("admin")
-        self.button("Done", self.accept, primary=not admin)
-        if admin:
-            self.button(f"Plan a {terms.set_}", self._new, primary=True)
-        self._fill()
-
-    def _fill(self) -> None:
-        P = theme.P
-        lay = self.list.grid
-        while lay.count():
-            w = lay.takeAt(0).widget()
-            if w:
-                w.setParent(None)   # gone now, not later, so the sheet never measures old and new rows
-                w.deleteLater()
-        suites = self.state.suites.suites
-        if not suites:
-            empty = QLabel(f"No {terms.sets_}.")
-            empty.setObjectName("muted")
-            empty.setWordWrap(True)
-            lay.addWidget(empty, 0, 0, 1, 2)
-        for i, s in enumerate(suites):
-            changes = self.state.differs(s)
-            info = QWidget()
-            v = QVBoxLayout(info)
-            v.setContentsMargins(0, 8 if i else 0, 0, 0)
-            v.setSpacing(2)
-            chip = (f"&nbsp;&nbsp;<span style='background:{P.chip_ok_bg}; color:{P.chip_ok_fg}; "
-                    f"font-size:{theme.SMALL}pt; font-weight:600'>&nbsp;On the car&nbsp;</span>") if not changes else ""
-            name = QLabel(f"<span style='font-weight:600; font-size:{theme.SUB}pt'>{s.name}</span>{chip}")
-            v.addWidget(name)
-            n = len(s.boards())
-            offline = self.state.ready_offline(s)
-            meta = QLabel(f"{n} board{'s' if n != 1 else ''}  ·  made {_made(s.created)}"
-                          + ("  ·  ready offline" if offline else ""))
-            if offline:
-                meta.setToolTip("All files stored on this PC. Loads offline.")
-            meta.setObjectName("muted")
-            meta.setToolTip("\n".join(f"{self.state.board(b).name}: {s.label(b)}" for b in s.boards()
-                                      if self.state.board(b)))
-            v.addWidget(meta)
-            acts = QWidget()
-            h = QHBoxLayout(acts)
-            h.setContentsMargins(0, 8 if i else 0, 0, 0)
-            h.addStretch()
-            load = _link_button("Load", lambda _c=False, sid=s.id: self._load(sid))
-            load.setObjectName("rowButton")   # the main action: a real button, not a text link
-            sp = load.sizePolicy()
-            sp.setRetainSizeWhenHidden(True)   # Edit and Delete stay put
-            load.setSizePolicy(sp)
-            h.addWidget(load)
-            load.setVisible(bool(changes) and self.state.can("program"))   # after it's in the row
-            h.addWidget(_link_button("Download", lambda _c=False, sid=s.id: self._download(sid)))
-            if self.state.can("admin"):
-                h.addWidget(_link_button("Edit", lambda _c=False, sid=s.id: self._edit(sid)))
-                h.addWidget(_link_button("Delete", lambda _c=False, sid=s.id: self._delete(sid)))
-            lay.addWidget(info, i, 0)
-            lay.addWidget(acts, i, 1)
-        lay.setColumnMinimumWidth(0, 0)
-        if self.isVisible():   # grow if a package was added, never shrink under the mouse
-            self.layout().activate()
-            if self.sizeHint().height() > self.height():
-                self.resize(self.width(), self.sizeHint().height())
-
-    def _open_editor(self, suite: Suite) -> None:
-        dlg = SuiteEditor(suite, self.state.boards, self.state.releases, self, self.state.local_builds())
-        if dlg.exec():
-            self.state.suites.upsert(dlg.suite)
-            self.state.suites_edited(f"Save {terms.set_} {dlg.suite.name}")
-            self.state.keep_package(dlg.suite)
-            self._fill()
-
-    def _new(self) -> None:
-        self._open_editor(Suite(id="", name=""))
-
-    def _edit(self, sid: str) -> None:
-        s = self.state.suites.get(sid)
-        if s:
-            self._open_editor(Suite(**{**s.__dict__, "versions": dict(s.versions), "labels": dict(s.labels)}))
-
-    def _download(self, sid: str) -> None:
-        s = self.state.suites.get(sid)
-        if not s:
-            return
-        import re
-        path, _ = QFileDialog.getSaveFileName(self, f"Download {s.name}",
-                                              re.sub(r"[^A-Za-z0-9._ -]", "_", s.name) + ".zip", "Zip (*.zip)")
-        if not path:
-            return
-        self.state.message.emit(f"Downloading {s.name}…")
-        top = self.parentWidget() or self   # this sheet may be closed before the download ends
-        self.state._run(
-            lambda: self.state.export_package(s, path),
-            lambda missing: notify(top, f"{s.name} downloaded",
-                                   f"Saved to {path}" + ("\n\nLeft out:\n" + "\n".join(missing) if missing else ""),
-                                   "error" if missing else "ok"),
-            lambda exc: notify(top, "Couldn't download the package", str(exc), "error"))
-
-    def _load(self, sid: str) -> None:
-        self.loaded = sid
-        self.accept()
-
-    def _delete(self, sid: str) -> None:
-        s = self.state.suites.get(sid)
-        if s and ask(self, f"Delete {s.name}?", "Removed for everyone. Boards are not reprogrammed.",
-                     "Delete", danger=True):
-            self.state.suites.delete(s.id)
-            self.state.suites_edited(f"Delete {terms.set_} {s.name}")
-            self._fill()
-
-
-# --------------------------------------------------------------------------- history
-
-
-class HistoryDialog(Sheet):
-    """Every flash on every board, newest first, from this PC and the team."""
-
-    def __init__(self, state, parent=None):
-        super().__init__("Programming history", parent=parent, width=900)
-        self.state = state
-        self.setMinimumSize(940, 600)   # its final size from the start, so nothing resizes as it opens
-        names = {b.id: b.name for b in state.boards}
-        recs = state.history.recent(1000)
-        box = Section()
-        cols = ["When", "Board", "Version", "Result", "Link", "By", "Details"]
-        self.table = QTableWidget(len(recs), len(cols))
-        self.table.setHorizontalHeaderLabels(cols)
-        self.table.verticalHeader().hide()
-        self.table.setShowGrid(False)
-        self.table.setEditTriggers(QTableWidget.NoEditTriggers)
-        self.table.setSelectionMode(QTableWidget.NoSelection)
-        self.table.setFocusPolicy(Qt.NoFocus)
-        self.table.horizontalHeader().setDefaultAlignment(Qt.AlignLeft | Qt.AlignVCenter)
-        self.table.setUpdatesEnabled(False)
-        for i, r in enumerate(recs):
-            version, tip, _st = state.describe(r)   # what the build is called now (tag, commit, local)
-            vals = [when(r.finished_at), names.get(r.board_id, r.board_id),
-                    version, "Verified" if r.success else "Failed",
-                    LINK_NAMES.get(r.transport, r.transport), r.user, r.message]
-            for c, v in enumerate(vals):
-                it = QTableWidgetItem(v)
-                if c == 3:
-                    it.setForeground(QColor(theme.GOOD if r.success else theme.BAD))
-                elif c not in (1, 2):
-                    it.setForeground(QColor(theme.P.muted))
-                if c == 2:
-                    it.setToolTip(tip or f"SHA-256 {r.sha256}")
-                if c == 5:
-                    it.setToolTip(f"{r.user} on {r.host}")
-                self.table.setItem(i, c, it)
-        self.table.setUpdatesEnabled(True)
-        self.table.resizeColumnsToContents()
-        self.table.horizontalHeader().setSectionResizeMode(6, QHeaderView.Stretch)
-        self.table.setMinimumHeight(380)
-        box.full(self.table)
-        if not recs:
-            empty = QLabel("Nothing programmed yet.")
-            empty.setObjectName("muted")
-            box.full(empty)
-        self.add(box)
-        self.button("Export CSV…", self._export, left=True)
-        self.button("Close", self.accept, primary=True)
-
-    def _export(self) -> None:
-        path, _ = QFileDialog.getSaveFileName(self, "Export programming history", "programming-history.csv", "CSV (*.csv)")
-        if path:
-            self.state.history.export_csv(path)

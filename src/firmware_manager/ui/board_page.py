@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (
 )
 
 from ..config import EXTERNAL, KNOWN_CAN_DEVICES, LINK_NAMES, TRANSPORTS
-from ..github import BUILD_FAILED, CHECKS_FAILED, CHECKS_RUNNING, CHECKS_TEXT, GitHubClient, Release
+from ..github import BUILD_FAILED, CHECKS_FAILED, CHECKS_RUNNING, CHECKS_TEXT, NOT_BUILT, GitHubClient, Release
 from ..image import ImageError
 from ..localbuild import LocalBuild, inspect, latest_build, owner_board
 from ..status import latest_release
@@ -34,6 +34,7 @@ CHECKS_TIP = {   # why a commit is marked, shown on hover and on the Tag button
     "building": "Building on GitHub.",
     CHECKS_FAILED: "Built. A check failed on GitHub.",
     "checks_running": "Built. Checks still running on GitHub.",
+    "not_built": "This repo has no firmware workflow, so GitHub doesn't build its commits. Build it locally.",
 }
 
 
@@ -306,7 +307,10 @@ class BoardPage(QWidget):
         art = getattr(self, "_big_art", None)
         if art is not None:
             hb = self.hero_box
-            art.move(hb.width() - art.width() + 60, (hb.height() - art.height()) // 2 - 10)
+            h = max(120, hb.height() - 24)   # the whole board, inside the panel
+            w = min(round(h * 1.7), max(200, hb.width() // 2 - 40))
+            art.setFixedSize(w, h)
+            art.move(hb.width() - w - 28, (hb.height() - h) // 2)
 
     def resizeEvent(self, e):
         super().resizeEvent(e)
@@ -322,11 +326,11 @@ class BoardPage(QWidget):
         if b is None:
             self.back.emit()
             return
-        # a big board on the right, running off the panel edge, behind the text
+        # a big board on the right of the panel, all of it visible, behind the text
         old = getattr(self, "_big_art", None)
         if old is not None:
             old.deleteLater()
-        art = BoardArt(b, 470, 300)
+        art = BoardArt(b, 420, 250)
         art.setParent(self.hero_box)
         art.lower()
         art.setAttribute(Qt.WA_TransparentForMouseEvents)
@@ -466,7 +470,7 @@ class BoardPage(QWidget):
             for it in items[1:]:
                 it.setForeground(QColor(theme.P.muted))
             items[3].setForeground(QColor(theme.BAD if r.checks in (BUILD_FAILED, CHECKS_FAILED)
-                                          else theme.accent_text()))
+                                          else theme.P.muted if r.checks == NOT_BUILT else theme.accent_text()))
             if r.kind == "build":
                 tip = r.tooltip
             else:

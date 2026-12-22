@@ -422,7 +422,7 @@ def test_package_still_matches_after_the_build_is_tagged(window):
 def test_no_stray_windows_when_dialogs_open(window, qtbot):
     """Nothing but the sheet itself may appear as a window: a label shown before it was put in
     the sheet flashed up as a bare window on Windows."""
-    from PySide6.QtCore import QEvent, QObject, QTimer
+    from PySide6.QtCore import QEvent, QObject
     from PySide6.QtWidgets import QApplication
 
     shown = []
@@ -437,12 +437,13 @@ def test_no_stray_windows_when_dialogs_open(window, qtbot):
     app = QApplication.instance()
     app.installEventFilter(spy)
     try:
-        for open_ in (window.open_packages, window.open_history):
+        window.show()
+        for open_, page in ((window.open_packages, window.packages), (window.open_history, window.history)):
             shown.clear()
-            QTimer.singleShot(50, lambda: [w.reject() for w in app.topLevelWidgets()
-                                           if w.isVisible() and w is not window and hasattr(w, "reject")])
-            open_()
-            assert shown in (["SuitesDialog"], ["HistoryDialog"]), shown
+            open_()   # full pages now: nothing opens as a window
+            QApplication.processEvents()
+            assert window.stack.currentWidget() is page and shown == [], shown
+            window.go_home()
     finally:
         app.removeEventFilter(spy)
 
@@ -927,8 +928,6 @@ def test_build_linked_over_the_bootloader_is_refused_before_anything_is_erased(w
 
 def test_packages_list_says_when_a_package_is_ready_offline(window, qtbot, srec, monkeypatch):
     from firmware_manager.github import GitHubClient
-    from firmware_manager.ui.dialogs import SuitesDialog
-
     st = window.state
     st.releases["vcu"][0].assets[0].size = srec().stat().st_size
     s = st.suites.upsert(Suite(id="", name="Launch control", versions={"vcu": "v1.0.0"}))
@@ -944,11 +943,10 @@ def test_packages_list_says_when_a_package_is_ready_offline(window, qtbot, srec,
     rel = st.releases["vcu"][0]
     GitHubClient("").download("sufst/vcu", rel, rel.assets[0])
     assert st.ready_offline(s)
-    dlg = SuitesDialog(st, window)
+    window.packages.refresh()
     from PySide6.QtWidgets import QLabel
-    texts = [w.text() for w in dlg.findChildren(QLabel)]
+    texts = [w.text() for w in window.packages.findChildren(QLabel)]
     assert any("ready offline" in t for t in texts)
-    dlg.close()
 
 
 def test_newer_builds_only_counts_the_car_builds_branch(window):

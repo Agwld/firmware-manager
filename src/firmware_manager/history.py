@@ -209,7 +209,8 @@ class History:
         return rows[0] if rows else None
 
     def unsynced(self) -> list[FlashRecord]:
-        return self._rows("synced=0", order="finished_at ASC")
+        """Records still to upload. Simulator runs stay on this PC: they never touched a car."""
+        return self._rows("synced=0 AND backend != 'simulated'", order="finished_at ASC")
 
     def uids(self) -> set[str]:
         with self.lock:

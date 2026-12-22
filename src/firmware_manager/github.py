@@ -21,8 +21,9 @@ BUILD_FAILED = "build_failed"     # the firmware workflow failed: nothing to pro
 BUILDING = "building"             # the firmware workflow hasn't finished
 CHECKS_FAILED = "checks_failed"   # it built, but another workflow (tests, lint, ...) failed
 CHECKS_RUNNING = "checks_running" # it built; other workflows are still going
+NOT_BUILT = "not_built"           # a commit in a repo without the firmware workflow: no file
 CHECKS_TEXT = {BUILD_FAILED: "Build failed", BUILDING: "Building", CHECKS_FAILED: "Checks failed",
-               CHECKS_RUNNING: "Checks running"}
+               CHECKS_RUNNING: "Checks running", NOT_BUILT: "Not built on GitHub"}
 _FAILED = {"failure", "timed_out", "startup_failure", "action_required"}
 HASH_SEP = "--"                   # artifact name: "<file>--<image hash>", e.g. "VCU.srec--3fa2…"
 
@@ -58,7 +59,7 @@ class Release:
     @property
     def usable(self) -> bool:
         """Whether there's a build to program: not a failed or unfinished build."""
-        return self.checks not in (BUILD_FAILED, BUILDING)
+        return self.checks not in (BUILD_FAILED, BUILDING, NOT_BUILT)
 
     @property
     def taggable(self) -> bool:
@@ -203,6 +204,42 @@ class GitHubClient:
             if len(batch) < 100:
                 break
         return parse_builds(runs, artifacts, complete, workflow)
+
+    def list_commits(self, repo: str, branches: int = 15, per_branch: int = 15) -> list[Release]:
+        """Recent commits on each branch, for a repo GitHub doesn't build (no firmware workflow):
+        the versions list still shows every branch's work, marked "Not built on GitHub". Each
+        commit is listed once, under the first branch it is found on (the default branch first)."""
+        info = self._get_json(f"{API}/repos/{repo}")
+        default = info.get("default_branch", "")
+        names = [b["name"] for b in self._get_json(f"{API}/repos/{repo}/branches?per_page=100")]
+        names.sort(key=lambda n: n != default)
+        names = names[:25]   # one request per branch: keep the cost bounded on repos with many
+        heads = []   # (newest commit date, name): the most recently active branches first
+        commits: dict[str, list] = {}
+        for n in names:
+            from urllib.parse import quote
+            try:
+                batch = self._get_json(f"{API}/repos/{repo}/commits?sha={quote(n, safe='')}&per_page={per_branch}")
+            except GitHubError:
+                continue   # e.g. a branch deleted while reading
+            if batch:
+                commits[n] = batch
+                heads.append((batch[0]["commit"]["committer"]["date"], n))
+        keep = {default} | {n for _d, n in sorted(heads, reverse=True)[:branches]}
+        out, seen = [], set()
+        for n in names:
+            for c in commits.get(n, []) if n in keep else []:
+                if c["sha"] in seen:
+                    continue
+                seen.add(c["sha"])
+                msg = (c["commit"]["message"] or "").splitlines()[0] if c["commit"]["message"] else ""
+                when = _parse_time(c["commit"]["committer"]["date"])
+                out.append(Release(
+                    tag=c["sha"][:7], name=c["sha"][:7], published_at=when, prerelease=False, draft=False,
+                    body=msg, html_url=c.get("html_url", ""), commit=c["sha"], kind="build", message=msg,
+                    branch=n, author=(c["commit"].get("author") or {}).get("name", ""), checks=NOT_BUILT))
+        out.sort(key=lambda r: r.published_at or _EPOCH, reverse=True)
+        return out
 
     def create_release(self, repo: str, build: Release, tag: str, files: list[tuple[str, Path]]) -> dict:
         """Tag a CI build's commit as a release and attach its firmware files."""

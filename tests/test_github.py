@@ -43,3 +43,23 @@ def test_extract_srec_from_zip(tmp_path):
         f.writestr("VCU/VCU.bin", b"\x00")
     out = extract_srec(z)
     assert out.read_text() == "S00300000FC\n"
+
+
+def test_list_commits_lists_each_branch_for_repos_github_does_not_build(monkeypatch):
+    from firmware_manager.github import NOT_BUILT, GitHubClient
+
+    def commit(sha, day, msg):
+        return {"sha": sha * 40, "html_url": "", "commit": {
+            "message": msg, "author": {"name": "Ann"}, "committer": {"date": f"2026-12-{day:02d}T10:00:00Z"}}}
+    data = {
+        "/repos/o/r": {"default_branch": "main"},
+        "/repos/o/r/branches?per_page=100": [{"name": "feature/x"}, {"name": "main"}],
+        "/repos/o/r/commits?sha=main&per_page=15": [commit("b", 2, "Two\n\nbody"), commit("a", 1, "One")],
+        "/repos/o/r/commits?sha=feature%2Fx&per_page=15": [commit("c", 3, "Three"), commit("b", 2, "Two")],
+    }
+    g = GitHubClient("")
+    monkeypatch.setattr(g, "_get_json", lambda url: data[url.replace("https://api.github.com", "")])
+    out = g.list_commits("o/r")
+    assert [(r.tag, r.branch, r.message) for r in out] == [
+        ("c" * 7, "feature/x", "Three"), ("b" * 7, "main", "Two"), ("a" * 7, "main", "One")]
+    assert all(r.checks == NOT_BUILT and not r.taggable and not r.assets for r in out)
