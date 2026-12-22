@@ -1,6 +1,5 @@
 """Settings, board editor, firmware package and history dialogs.
 
-Firmware packages are stored as "suites" in code and in the shared state repo.
 Each dialog shows only the options that apply to the current choices; rarely needed
 ones sit in a collapsed "Advanced" section.
 """
@@ -22,7 +21,7 @@ from ..config import (
     CAN_ID_LAST, KNOWN_CAN_DEVICES, Board, CanIds, Settings, can_pair_for_node, images_dir,
     user_data_dir, validate_boards,
 )
-from ..suites import IGNORE, IMAGE, Suite
+from ..packages import IGNORE, IMAGE, Package
 from . import terms, theme
 from .sheet import Section, Segmented, Sheet, ask, notify
 from .. import github_auth
@@ -602,16 +601,16 @@ class BoardDialog(Sheet):
 # --------------------------------------------------------------------------- packages
 
 
-class SuiteEditor(Sheet):
+class PackageEditor(Sheet):
     """Plan a package (or change one): an exact build for every board. Every board starts with
     nothing picked, and Save stays off until each one has a build."""
 
-    def __init__(self, suite: Suite, boards: list[Board], releases: dict, parent=None, local_builds=None):
-        super().__init__(f"Edit {suite.name}" if suite.id else f"Plan a {terms.set_}", parent=parent, width=560)
+    def __init__(self, package: Package, boards: list[Board], releases: dict, parent=None, local_builds=None):
+        super().__init__(f"Edit {package.name}" if package.id else f"Plan a {terms.set_}", parent=parent, width=560)
         local_builds = local_builds or {}   # board id -> [(image:<hash>, label)] programmed at testing
-        self.suite = suite
+        self.package = package
         top = Section()
-        self.name = top.row("name", "Name", QLineEdit(suite.name))
+        self.name = top.row("name", "Name", QLineEdit(package.name))
         self.name.setPlaceholderText("e.g. Launch control")
         self.add(top)
         vers = Section("Builds")
@@ -619,10 +618,10 @@ class SuiteEditor(Sheet):
         for b in boards:
             c = QComboBox()
             c.addItem("Pick a build", "")
-            want = suite.versions.get(b.id, IGNORE)
+            want = package.versions.get(b.id, IGNORE)
             locals_ = list(local_builds.get(b.id, []))
             if want.startswith(IMAGE) and all(v != want for v, _ in locals_):
-                locals_.insert(0, (want, suite.label(b.id)))
+                locals_.insert(0, (want, package.label(b.id)))
             for value, label in locals_:   # builds made on a laptop, kept by their exact file
                 c.addItem(label, value)
             for r in releases.get(b.id) or []:
@@ -646,14 +645,14 @@ class SuiteEditor(Sheet):
                                  and all(c.currentData() for c in self.combos.values()))
 
     def _save(self) -> None:
-        self.suite.name = self.name.text().strip()
-        old = dict(self.suite.versions)
-        self.suite.versions = {bid: c.currentData() for bid, c in self.combos.items()}
+        self.package.name = self.name.text().strip()
+        old = dict(self.package.versions)
+        self.package.versions = {bid: c.currentData() for bid, c in self.combos.items()}
         # a board whose build changed needs its file kept again
-        self.suite.images = {bid: h for bid, h in self.suite.images.items()
-                             if old.get(bid) == self.suite.versions.get(bid)}
-        self.suite.labels = {bid: c.currentText() for bid, c in self.combos.items()
-                             if self.suite.versions[bid].startswith(IMAGE)}
+        self.package.images = {bid: h for bid, h in self.package.images.items()
+                             if old.get(bid) == self.package.versions.get(bid)}
+        self.package.labels = {bid: c.currentText() for bid, c in self.combos.items()
+                             if self.package.versions[bid].startswith(IMAGE)}
         self.accept()
 
 

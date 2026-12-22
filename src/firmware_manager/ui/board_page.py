@@ -428,11 +428,11 @@ class BoardPage(QWidget):
             releases = [r for r in releases if r.kind == "release" or r.branch == branch]
         cur = self.state.current(b.id)
         in_pkgs = {}   # commit or tag -> names of the packages that use it
-        for suite in self.state.suites.suites:
-            want = suite.wanted(b.id)
+        for package in self.state.packages.packages:
+            want = package.wanted(b.id)
             rel = self.state.find_release(b.id, want) if want else None
             if rel is not None:
-                in_pkgs.setdefault(rel.commit or rel.tag, []).append(suite.name)
+                in_pkgs.setdefault(rel.commit or rel.tag, []).append(package.name)
         latest = latest_release(releases)
         sel = self._selected_release()
         selected_tag = sel.tag if sel else None

@@ -133,7 +133,7 @@ access to that repo and read access to the firmware repos.
 
 ```
 boards.yaml                          board list
-suites.json                          firmware packages and the one last loaded
+packages.json                          firmware packages and the one last loaded
 libraries.json                       tools and libraries shown on their own screen
 flashes/2026/12/<id>__vcu.json        one file per programming attempt, never edited
 binaries/<image hash>.srec           exact files of local builds and of package builds
@@ -190,7 +190,7 @@ src/firmware_manager/
   github.py        releases and downloads
   history.py       program history (SQLite)
   sharedstate.py   sync through the GitHub state repo
-  suites.py        firmware packages (called suites in code)
+  packages.py        firmware packages
   status.py        what a board's tile says
   localbuild.py    where a local build came from (commit, changes, CI match)
   handoff.py       --program from the IDE, single instance

@@ -9,7 +9,7 @@ pytest.importorskip("PySide6")
 from firmware_manager.config import Settings, load_boards
 from firmware_manager.github import parse_releases
 from firmware_manager.history import History
-from firmware_manager.suites import Suite, SuiteStore
+from firmware_manager.packages import Package, PackageStore
 
 
 @pytest.fixture
@@ -24,7 +24,7 @@ def window(qtbot, tmp_path, monkeypatch):
     monkeypatch.setattr(state_mod.AppState, "refresh_releases", lambda self, board_id=None: None)
     monkeypatch.setattr(state_mod.AppState, "refresh_libraries", lambda self: None)
     st = AppState(settings=Settings(backend="simulated", state_repo=""), history=History(tmp_path / "h.db"),
-                  suites=SuiteStore(tmp_path / "s.json"), boards=load_boards(),
+                  packages=PackageStore(tmp_path / "s.json"), boards=load_boards(),
                   libraries=LibraryStore(tmp_path / "libs.json"), team=TeamStore(tmp_path / "team.json"))
     st.releases["vcu"] = parse_releases([{
         "tag_name": "v1.0.0", "name": "First", "published_at": "2026-01-01T00:00:00Z", "body": "notes",
@@ -68,9 +68,9 @@ def test_car_state_against_packages(window):
     st = window.state
     panel = window.home.target
     assert panel.name.text() == "No packages"
-    s = st.suites.upsert(Suite(id="", name="FSG Endurance", versions={"vcu": "v1.0.0"}))
-    st.suites.active_id = s.id
-    st.suites_edited()
+    s = st.packages.upsert(Package(id="", name="FSG Endurance", versions={"vcu": "v1.0.0"}))
+    st.packages.active_id = s.id
+    st.packages_edited()
     assert panel.name.text() == "Changed since FSG Endurance"
     assert panel.load_btn.text() == "Back to FSG Endurance"
     assert window.footer.target.text() == ""   # shown once, in the panel, not again in the footer
@@ -81,7 +81,7 @@ def test_car_state_against_packages(window):
 
 def test_planner_offers_local_builds_from_testing(window):
     from firmware_manager.localbuild import LocalBuild
-    from firmware_manager.ui.dialogs import SuiteEditor
+    from firmware_manager.ui.dialogs import PackageEditor
 
     st = window.state
     st.history.record("vcu", "local:abc1234", "VCU.srec", "x", "usb", "simulated", True,
@@ -89,7 +89,7 @@ def test_planner_offers_local_builds_from_testing(window):
     builds = st.local_builds()
     assert builds["vcu"][0][0] == "image:" + "f" * 64
     assert builds["vcu"][0][1].startswith("Local build on abc1234")
-    dlg = SuiteEditor(Suite(id="", name=""), st.boards, st.releases, window, builds)
+    dlg = PackageEditor(Package(id="", name=""), st.boards, st.releases, window, builds)
     c = dlg.combos["vcu"]
     c.setCurrentIndex(c.findData("image:" + "f" * 64))
     for other in dlg.combos.values():
@@ -97,15 +97,15 @@ def test_planner_offers_local_builds_from_testing(window):
             other.setCurrentIndex(1)
     dlg.name.setText("Track day")
     dlg._save()
-    assert dlg.suite.labels["vcu"].startswith("Local build on abc1234")
-    st.suites.upsert(dlg.suite)
-    assert not st.differs(dlg.suite) or "vcu" not in st.differs(dlg.suite)
+    assert dlg.package.labels["vcu"].startswith("Local build on abc1234")
+    st.packages.upsert(dlg.package)
+    assert not st.differs(dlg.package) or "vcu" not in st.differs(dlg.package)
 
 
 def test_package_flash_brings_board_in_line(window, qtbot, monkeypatch, srec):
     from firmware_manager.ui.batch import BatchFlashDialog
 
-    s = window.state.suites.upsert(Suite(id="", name="FSG Endurance", versions={"vcu": "v1.0.0"}))
+    s = window.state.packages.upsert(Package(id="", name="FSG Endurance", versions={"vcu": "v1.0.0"}))
     fw = srec()
     monkeypatch.setattr("firmware_manager.ui.workers.GitHubClient.download", lambda *a, **k: fw)
     dlg = BatchFlashDialog(window.state, s, window)
@@ -115,7 +115,7 @@ def test_package_flash_brings_board_in_line(window, qtbot, monkeypatch, srec):
     assert dlg.results["vcu"] == "ok", dlg.results
     assert window.state.history.current("vcu").tag == "v1.0.0"
     assert window.home.target.sub.text() == "The car matches this package"
-    assert window.state.suites.active_id == s.id   # loading it makes it the one "changed since" refers to
+    assert window.state.packages.active_id == s.id   # loading it makes it the one "changed since" refers to
 
 
 def test_carousel_when_boards_overflow(window, qtbot):
@@ -194,7 +194,7 @@ def test_package_flash_skips_boards_that_are_not_connected(window, qtbot, monkey
     from firmware_manager.ui.batch import BatchFlashDialog
 
     window.state.releases["dash"] = window.state.releases["vcu"]
-    s = window.state.suites.upsert(Suite(id="", name="FSG Endurance", versions={"vcu": "v1.0.0", "dash": "v1.0.0"}))
+    s = window.state.packages.upsert(Package(id="", name="FSG Endurance", versions={"vcu": "v1.0.0", "dash": "v1.0.0"}))
     fw = srec()
     monkeypatch.setattr("firmware_manager.ui.workers.GitHubClient.download", lambda *a, **k: fw)
     monkeypatch.setenv("SUFST_FM_SIM_OFFLINE", "dash")
@@ -271,7 +271,7 @@ def test_package_skips_boards_known_to_be_offline(window, qtbot, monkeypatch):
 
     _probe(window, qtbot, monkeypatch, "vcu=v0.9.0")
     _probe(window, qtbot, monkeypatch, "vcu=v0.9.0", offline="vcu")
-    s = window.state.suites.upsert(Suite(id="", name="FSG Endurance", versions={"vcu": "v1.0.0"}))
+    s = window.state.packages.upsert(Package(id="", name="FSG Endurance", versions={"vcu": "v1.0.0"}))
     dlg = BatchFlashDialog(window.state, s, window)
     assert dlg.status["vcu"].text() == "Not connected" and not dlg.queue
 
@@ -411,12 +411,12 @@ def test_package_still_matches_after_the_build_is_tagged(window):
     build = replace(base, tag="3f9a2c1", kind="build", commit="3f9a2c1" + "0" * 33)
     st.releases["vcu"] = [build]
     st.history.record("vcu", "3f9a2c1", "VCU.srec", "x", "can", "simulated", True)
-    st.suites.upsert(Suite(id="", name="FSG Endurance", versions={"vcu": "3f9a2c1"}))
-    suite = st.suites.suites[0]
-    assert st.entry_matches("vcu", "3f9a2c1") and not st.differs(suite)
+    st.packages.upsert(Package(id="", name="FSG Endurance", versions={"vcu": "3f9a2c1"}))
+    package = st.packages.packages[0]
+    assert st.entry_matches("vcu", "3f9a2c1") and not st.differs(package)
     st.releases["vcu"] = [replace(build, tag="v2.1", kind="release")]   # tagged later
     assert st.version_on_car("vcu") == "v2.1"
-    assert not st.differs(suite) and st.car_state()[0] == "matches"
+    assert not st.differs(package) and st.car_state()[0] == "matches"
 
 
 def test_no_stray_windows_when_dialogs_open(window, qtbot):
@@ -494,10 +494,10 @@ def test_load_package_with_a_kept_local_build(window, qtbot, srec):
     st.save_binary(image, fw)   # done when the local build was programmed
     st.history.record("vcu", "local:abc1234", fw.name, "x", "usb", "simulated", True,
                       build=LocalBuild("local", "abc1234" + "0" * 33, "main", True, image=image).dumps())
-    suite = st.suites.upsert(Suite(id="", name="Track day", versions={"vcu": "image:" + image}))
+    package = st.packages.upsert(Package(id="", name="Track day", versions={"vcu": "image:" + image}))
     st.history.record("vcu", "v1.0.0", "VCU.srec", "x", "can", "simulated", True)   # moved on since
     assert st.car_state()[0] == "other"   # not in any saved state now
-    dlg = BatchFlashDialog(st, suite, window)
+    dlg = BatchFlashDialog(st, package, window)
     assert len(dlg.queue) == 1
     dlg._start()
     qtbot.waitUntil(lambda: not dlg.busy(), timeout=20000)
@@ -519,8 +519,8 @@ def test_download_package_as_zip(window, srec, monkeypatch, tmp_path):
     st.save_binary(image, fw)
     st.history.record("dash", "local:abc1234", fw.name, "x", "usb", "simulated", True,
                       build=LocalBuild("local", "abc1234" + "0" * 33, "main", True, image=image).dumps())
-    suite = Suite(id="", name="Track day", versions={"vcu": "v1.0.0", "dash": "image:" + image})
-    missing = st.export_package(suite, tmp_path / "p.zip")
+    package = Package(id="", name="Track day", versions={"vcu": "v1.0.0", "dash": "image:" + image})
+    missing = st.export_package(package, tmp_path / "p.zip")
     assert missing == []
     with zipfile.ZipFile(tmp_path / "p.zip") as z:
         man = json.loads(z.read("manifest.json"))
@@ -529,12 +529,12 @@ def test_download_package_as_zip(window, srec, monkeypatch, tmp_path):
 
 
 def test_planning_a_package_needs_a_build_for_every_board(window):
-    from firmware_manager.ui.dialogs import SuiteEditor
+    from firmware_manager.ui.dialogs import PackageEditor
 
     st = window.state
     for b in st.boards:
         st.releases[b.id] = st.releases["vcu"]
-    dlg = SuiteEditor(Suite(id="", name=""), st.boards, st.releases, window)
+    dlg = PackageEditor(Package(id="", name=""), st.boards, st.releases, window)
     assert all(c.currentText() == "Pick a build" for c in dlg.combos.values())
     assert not dlg.save_btn.isEnabled()
     dlg.name.setText("Launch control")
@@ -543,7 +543,7 @@ def test_planning_a_package_needs_a_build_for_every_board(window):
         c.setCurrentIndex(1)
     assert dlg.save_btn.isEnabled()
     dlg._save()
-    assert "ignore" not in dlg.suite.versions.values()
+    assert "ignore" not in dlg.package.versions.values()
 
 
 def test_older_build_warning_uses_build_order(window):
@@ -593,14 +593,14 @@ def test_package_keeps_its_files_so_it_loads_after_github_drops_the_build(window
     st = window.state
     fw = srec()
     monkeypatch.setattr("firmware_manager.github.GitHubClient.download", lambda *a, **k: fw)
-    suite = st.suites.upsert(Suite(id="", name="Launch control", versions={"vcu": "v1.0.0"}))
-    st.keep_package(suite)
-    qtbot.waitUntil(lambda: bool(st.suites.get(suite.id).images), timeout=5000)
-    assert st.suites.get(suite.id).images == {"vcu": hash_file(fw)}
+    package = st.packages.upsert(Package(id="", name="Launch control", versions={"vcu": "v1.0.0"}))
+    st.keep_package(package)
+    qtbot.waitUntil(lambda: bool(st.packages.get(package.id).images), timeout=5000)
+    assert st.packages.get(package.id).images == {"vcu": hash_file(fw)}
     assert st._kept(hash_file(fw)) is not None   # a copy on this PC for the track
 
     st.releases["vcu"] = []   # GitHub has forgotten the build
-    dlg = BatchFlashDialog(st, st.suites.get(suite.id), window)
+    dlg = BatchFlashDialog(st, st.packages.get(package.id), window)
     assert len(dlg.queue) == 1, dlg.status["vcu"].text()
     dlg._start()
     qtbot.waitUntil(lambda: not dlg.busy(), timeout=20000)
@@ -615,7 +615,7 @@ def test_versions_list_is_kept_for_offline_use(window, qtbot):
     st = window.state
     st._on_releases("vcu", st.releases["vcu"])
     again = AppState(settings=Settings(backend="simulated", state_repo=""), history=H(st.history.path),
-                     suites=st.suites, boards=st.boards, libraries=st.libraries, team=st.team)
+                     packages=st.packages, boards=st.boards, libraries=st.libraries, team=st.team)
     assert [r.tag for r in again.releases["vcu"]] == ["v1.0.0"]
     assert again.releases["vcu"][0].assets[0].name == "VCU.srec"
     st._on_releases_failed("vcu", "Connection refused")
@@ -731,7 +731,7 @@ def test_program_from_the_ide(window, qtbot, tmp_path, monkeypatch, srec):
 
 
 def test_shared_uploads_of_one_file_go_one_at_a_time(window, qtbot, monkeypatch):
-    """Saving a package and then keeping its files both upload suites.json: the second waits for
+    """Saving a package and then keeping its files both upload packages.json: the second waits for
     the first, else GitHub refuses it as a conflict and asks the person to redo their edit."""
     import threading
     import time
@@ -753,7 +753,7 @@ def test_shared_uploads_of_one_file_go_one_at_a_time(window, qtbot, monkeypatch)
 
     monkeypatch.setattr(type(st), "_repo", lambda self: Repo())
     for t in ("one", "two", "three"):
-        st._push_shared("suites", "suites.json", t, "edit")
+        st._push_shared("packages", "packages.json", t, "edit")
     qtbot.waitUntil(lambda: calls[-1:] == ["three"] and not st._pushing, timeout=5000)
     assert calls == ["one", "three"]   # the middle edit was overtaken by the last before it went up
 
@@ -794,9 +794,9 @@ def test_problems_pop_up_but_routine_news_stays_quiet(window, qtbot):
     window.resize(1280, 800)
     window.show()
     qtbot.waitExposed(window)
-    window.state.message.emit("Shared suites.json updated")
+    window.state.message.emit("Shared packages.json updated")
     assert not window.toast.isVisible()
-    msg = "suites.json was changed by someone else. Loaded their version; please redo your edit."
+    msg = "packages.json was changed by someone else. Loaded their version; please redo your edit."
     window.state.message.emit(msg)
     assert window.toast.isVisible() and window.toast.text == msg
     g = window.toast.geometry()
@@ -849,7 +849,7 @@ def test_board_off_when_loading_starts_is_offered_again_and_blocks_loaded(window
     st.answered_ever = {"vcu", "dash"}
     st.apply_probe({"vcu": Reported(0, "v0.9.0", "", False)})   # dash answered before, silent now
     assert st.presence("dash") == "offline"
-    s = st.suites.upsert(Suite(id="", name="Endurance", versions={"vcu": "v1.0.0", "dash": "v1.0.0"}))
+    s = st.packages.upsert(Package(id="", name="Endurance", versions={"vcu": "v1.0.0", "dash": "v1.0.0"}))
     fw = srec()
     monkeypatch.setattr("firmware_manager.ui.workers.GitHubClient.download", lambda *a, **k: fw)
     dlg = BatchFlashDialog(st, s, window)
@@ -857,10 +857,10 @@ def test_board_off_when_loading_starts_is_offered_again_and_blocks_loaded(window
     dlg._start()
     qtbot.waitUntil(lambda: not dlg.busy(), timeout=30000)
     assert dlg.results == {"vcu": "ok", "dash": "offline"} and dlg.go_btn.text() == "Try 1 again"
-    assert st.suites.active_id != s.id   # not loaded yet
+    assert st.packages.active_id != s.id   # not loaded yet
     dlg.go_btn.click()
     qtbot.waitUntil(lambda: not dlg.busy() and dlg.results.get("dash") == "ok", timeout=30000)
-    assert dlg.go_btn.text() == "Done" and st.suites.active_id == s.id
+    assert dlg.go_btn.text() == "Done" and st.packages.active_id == s.id
 
 
 def test_program_your_build_from_the_board_tile(window, tmp_path, srec, monkeypatch):
@@ -930,7 +930,7 @@ def test_packages_list_says_when_a_package_is_ready_offline(window, qtbot, srec,
     from firmware_manager.github import GitHubClient
     st = window.state
     st.releases["vcu"][0].assets[0].size = srec().stat().st_size
-    s = st.suites.upsert(Suite(id="", name="Launch control", versions={"vcu": "v1.0.0"}))
+    s = st.packages.upsert(Package(id="", name="Launch control", versions={"vcu": "v1.0.0"}))
     assert not st.ready_offline(s)
     fw = srec()
 

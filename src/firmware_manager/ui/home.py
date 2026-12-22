@@ -835,18 +835,18 @@ class TargetPanel(QFrame):
             self.sub.setText("")
             self.load_btn.setText(f"Open {terms.sets_}")
             return
-        kind, suite, changed = cs
+        kind, package, changed = cs
         if kind == "other":
             self.name.setText(f"Not a saved {terms.set_}")
             self.sub.setText(f"Load a {terms.set_}, or plan one for this state.")
             self.load_btn.setText(f"Load a {terms.set_}…")
             return
         if kind == "matches":
-            self.name.setText(suite.name)
+            self.name.setText(package.name)
             self.sub.setText(f"The car matches this {terms.set_}")
             self.load_btn.setText(f"Load a {terms.set_}…")
             return
-        self.name.setText(f"Changed since {suite.name}")
+        self.name.setText(f"Changed since {package.name}")
         self.sub.setText(f"{len(changed)} board{'s' if len(changed) != 1 else ''} differ")
         for bid in changed[:3]:
             b = self.state.board(bid)
@@ -854,7 +854,7 @@ class TargetPanel(QFrame):
             have = self.state.version_on_car(bid) or "No record"
             if have.startswith("local:"):
                 have = "Local build"
-            right = QLabel(f"{suite.label(bid)} → {have}")
+            right = QLabel(f"{package.label(bid)} → {have}")
             right.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
             w = QWidget()
             hl = QHBoxLayout(w)
@@ -868,8 +868,8 @@ class TargetPanel(QFrame):
             more = QLabel(f"and {len(changed) - 3} more")
             more.setObjectName("muted")
             self.rows.addWidget(more)
-        self._back = suite.id
-        self.load_btn.setText(f"Back to {suite.name}" if len(suite.name) < 16 else "Load it again")
+        self._back = package.id
+        self.load_btn.setText(f"Back to {package.name}" if len(package.name) < 16 else "Load it again")
 
 
 # ------------------------------------------------------------------ page
@@ -879,9 +879,9 @@ class HomePage(QWidget):
     edit_board = Signal(str)
     program_build = Signal(str)   # program the newest build in the board's workspace
     install_bootloader = Signal(str)
-    manage_suites = Signal()
-    plan_suite = Signal()
-    load_suite = Signal(str)
+    manage_packages = Signal()
+    plan_package = Signal()
+    load_package = Signal(str)
     open_history = Signal()
 
     def __init__(self, state: AppState):
@@ -934,14 +934,14 @@ class HomePage(QWidget):
 
         self.recent.open_history.connect(self.open_history)
         self.recent.open_board.connect(self.open_board)
-        self.target.change.connect(self.manage_suites)
-        self.target.plan.connect(self.plan_suite)
-        self.target.load.connect(self.load_suite)
+        self.target.change.connect(self.manage_packages)
+        self.target.plan.connect(self.plan_package)
+        self.target.load.connect(self.load_package)
 
         state.boards_changed.connect(self.rebuild)
         state.releases_changed.connect(self._refresh_one)
         state.history_changed.connect(self._history_changed)
-        state.suites_changed.connect(self.refresh_all)
+        state.packages_changed.connect(self.refresh_all)
         state.team_changed.connect(self.rebuild)
         self.rebuild()
 

@@ -88,17 +88,17 @@ class MainWindow(QMainWindow):
         self.home.edit_board.connect(self.edit_board)
         self.home.program_build.connect(self.program_build)
         self.home.install_bootloader.connect(lambda bid: (self.open_board(bid), self.page._install_bootloader()))
-        self.home.manage_suites.connect(self.open_packages)
+        self.home.manage_packages.connect(self.open_packages)
         self.home.open_history.connect(self.open_history)
-        self.home.plan_suite.connect(self.plan_package)
-        self.home.load_suite.connect(self.load_package)
+        self.home.plan_package.connect(self.plan_package)
+        self.home.load_package.connect(self.load_package)
         self.page.back.connect(self.go_home)
         self.page.edit_board.connect(self.edit_board)
         self.page.open_settings.connect(self.open_settings)
         state.sync_status.connect(self._sync_status)
         self.footer.clicked.connect(self._footer_clicked)
         state.message.connect(self._toast)
-        state.suites_changed.connect(self._update_footer)
+        state.packages_changed.connect(self._update_footer)
         state.history_changed.connect(lambda _b: self._update_footer())
 
         self._batch_running = False
@@ -377,32 +377,32 @@ class MainWindow(QMainWindow):
         self.stack.setCurrentWidget(self.history)
         self.header.set_active("history")
 
-    def load_package(self, suite_id: str) -> None:
-        suite = self.state.suites.get(suite_id)
-        if suite is None or not self.page.allowed("program"):
+    def load_package(self, package_id: str) -> None:
+        package = self.state.packages.get(package_id)
+        if package is None or not self.page.allowed("program"):
             return
         if self.page.busy():
             notify(self, "Busy", "A board is being programmed already.")
             return
         self._batch_running = True
         try:
-            BatchFlashDialog(self.state, suite, self).exec()
+            BatchFlashDialog(self.state, package, self).exec()
         finally:
             self._batch_running = False
 
     def plan_package(self) -> None:
         if not self.page.allowed("admin"):
             return
-        from ..suites import Suite
+        from ..packages import Package
         from . import terms
-        from .dialogs import SuiteEditor
+        from .dialogs import PackageEditor
 
-        dlg = SuiteEditor(Suite(id="", name=""), self.state.boards, self.state.releases, self,
+        dlg = PackageEditor(Package(id="", name=""), self.state.boards, self.state.releases, self,
                           self.state.local_builds())
         if dlg.exec():
-            self.state.suites.upsert(dlg.suite)
-            self.state.suites_edited(f"Save {terms.set_} {dlg.suite.name}")
-            self.state.keep_package(dlg.suite)
+            self.state.packages.upsert(dlg.package)
+            self.state.packages_edited(f"Save {terms.set_} {dlg.package.name}")
+            self.state.keep_package(dlg.package)
 
     def open_settings(self) -> None:
         if self.page.busy():

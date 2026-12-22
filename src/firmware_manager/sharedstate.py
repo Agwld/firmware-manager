@@ -1,13 +1,13 @@
-"""Share boards, suites and flash history between every PC through a GitHub repo.
+"""Share boards, packages and flash history between every PC through a GitHub repo.
 
 Layout of the state repo (a dedicated private repo, e.g. Agwld/sufst-car-state):
 
     boards.yaml                              board list (same format as the built-in file)
-    suites.json                              firmware suites and which one is active
+    packages.json                            firmware packages and which one is active
     flashes/2026/12/<uid>__<board>.json      one file per flash attempt, never edited
 
 Flash records are new files, so two people flashing at the same time can never conflict.
-boards.yaml and suites.json are written with the blob sha we last saw; if someone else
+boards.yaml and packages.json are written with the blob sha we last saw; if someone else
 changed them in the meantime GitHub refuses the write and we pull their version first.
 
 Everything goes through the REST contents/trees API, so no git install is needed.
@@ -28,7 +28,8 @@ from .github import API
 from .history import FlashRecord, History
 
 BOARDS_PATH = "boards.yaml"
-SUITES_PATH = "suites.json"
+PACKAGES_PATH = "packages.json"
+OLD_PACKAGES_PATH = "suites.json"   # its name before packages were renamed from "suites"
 LIBRARIES_PATH = "libraries.json"
 BOOTLOADERS_PATH = "bootloaders.json"
 TEAM_PATH = "team.json"
@@ -48,7 +49,7 @@ class SyncResult:
     imported: int = 0
     uploaded: int = 0
     boards_text: str | None = None   # new remote boards.yaml, if it changed
-    suites_text: str | None = None   # new remote suites.json, if it changed
+    packages_text: str | None = None   # new remote packages.json, if it changed
     libraries_text: str | None = None  # new remote libraries.json, if it changed
     bootloaders_text: str | None = None  # new remote bootloaders.json, if it changed
     team_text: str | None = None  # new remote team.json, if it changed
@@ -197,9 +198,15 @@ class StateRepo:
             except (ValueError, KeyError) as exc:
                 res.errors.append(f"Skipped bad record {path}: {exc}")
 
-        for key, path in (("boards", BOARDS_PATH), ("suites", SUITES_PATH), ("libraries", LIBRARIES_PATH),
+        for key, path in (("boards", BOARDS_PATH), ("packages", PACKAGES_PATH), ("libraries", LIBRARIES_PATH),
                           ("bootloaders", BOOTLOADERS_PATH), ("team", TEAM_PATH)):
             sha = tree.get(path)
+            if sha is None and key == "packages" and OLD_PACKAGES_PATH in tree:
+                # written before the rename: read it; it is then saved as packages.json
+                res.missing.append(path)
+                self.shas.set(self.repo, key, None)
+                res.packages_text = self.blob(tree[OLD_PACKAGES_PATH]).decode("utf-8")
+                continue
             if sha is None:
                 res.missing.append(path)
                 self.shas.set(self.repo, key, None)
@@ -241,7 +248,7 @@ class StateRepo:
         return out
 
     def push_file(self, key: str, path: str, text: str, message: str) -> None:
-        """Write boards.yaml / suites.json. Raises ConflictError if changed remotely."""
+        """Write boards.yaml / packages.json. Raises ConflictError if changed remotely."""
         sha = self.shas.get(self.repo, key)
         if sha is None:
             # First write from this PC: the file may already exist remotely.

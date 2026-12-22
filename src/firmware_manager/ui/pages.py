@@ -12,9 +12,9 @@ from PySide6.QtWidgets import (
 )
 
 from ..config import LINK_NAMES
-from ..suites import Suite
+from ..packages import Package
 from . import terms, theme
-from .dialogs import SuiteEditor, _link_button, _made
+from .dialogs import PackageEditor, _link_button, _made
 from .home import when
 from .libraries import _link
 from .sheet import ask, notify
@@ -73,7 +73,7 @@ class PackagesPage(QWidget):
         area.setWidget(self.host)
         area.setStyleSheet("QScrollArea, QScrollArea > QWidget > QWidget { background: transparent; }")
         outer.addWidget(area, 1)
-        for sig in (state.suites_changed, state.team_changed, state.history_changed, state.releases_changed):
+        for sig in (state.packages_changed, state.team_changed, state.history_changed, state.releases_changed):
             sig.connect(lambda *_: self.refresh() if self.isVisible() else None)
         self.refresh()
 
@@ -89,12 +89,12 @@ class PackagesPage(QWidget):
             if w:
                 w.setParent(None)
                 w.deleteLater()
-        suites = self.state.suites.suites
-        if not suites:
+        packages = self.state.packages.packages
+        if not packages:
             empty = QLabel(f"No {terms.sets_}.")
             empty.setObjectName("muted")
             self.list.addWidget(empty)
-        for s in suites:
+        for s in packages:
             changes = self.state.differs(s)
             card = QFrame()
             card.setObjectName("panel")
@@ -129,24 +129,24 @@ class PackagesPage(QWidget):
             self.list.addWidget(card)
         self.list.addStretch()
 
-    def _open_editor(self, suite: Suite) -> None:
-        dlg = SuiteEditor(suite, self.state.boards, self.state.releases, self, self.state.local_builds())
+    def _open_editor(self, package: Package) -> None:
+        dlg = PackageEditor(package, self.state.boards, self.state.releases, self, self.state.local_builds())
         if dlg.exec():
-            self.state.suites.upsert(dlg.suite)
-            self.state.suites_edited(f"Save {terms.set_} {dlg.suite.name}")
-            self.state.keep_package(dlg.suite)
+            self.state.packages.upsert(dlg.package)
+            self.state.packages_edited(f"Save {terms.set_} {dlg.package.name}")
+            self.state.keep_package(dlg.package)
             self.refresh()
 
     def _new(self) -> None:
-        self._open_editor(Suite(id="", name=""))
+        self._open_editor(Package(id="", name=""))
 
     def _edit(self, sid: str) -> None:
-        s = self.state.suites.get(sid)
+        s = self.state.packages.get(sid)
         if s:
-            self._open_editor(Suite(**{**s.__dict__, "versions": dict(s.versions), "labels": dict(s.labels)}))
+            self._open_editor(Package(**{**s.__dict__, "versions": dict(s.versions), "labels": dict(s.labels)}))
 
     def _download(self, sid: str) -> None:
-        s = self.state.suites.get(sid)
+        s = self.state.packages.get(sid)
         if not s:
             return
         path, _ = QFileDialog.getSaveFileName(self, f"Download {s.name}",
@@ -162,11 +162,11 @@ class PackagesPage(QWidget):
             lambda exc: notify(self, "Couldn't download the package", str(exc), "error"))
 
     def _delete(self, sid: str) -> None:
-        s = self.state.suites.get(sid)
+        s = self.state.packages.get(sid)
         if s and ask(self, f"Delete {s.name}?", "Removed for everyone. Boards are not reprogrammed.",
                      "Delete", danger=True):
-            self.state.suites.delete(s.id)
-            self.state.suites_edited(f"Delete {terms.set_} {s.name}")
+            self.state.packages.delete(s.id)
+            self.state.packages_edited(f"Delete {terms.set_} {s.name}")
             self.refresh()
 
 

@@ -13,16 +13,16 @@ from ..config import (
 from ..github import Release
 from ..history import History
 from ..libraries import LibraryStore
-from ..sharedstate import BOARDS_PATH, BOOTLOADERS_PATH, LIBRARIES_PATH, SUITES_PATH, TEAM_PATH, ConflictError, StateRepo, SyncResult
+from ..sharedstate import BOARDS_PATH, BOOTLOADERS_PATH, LIBRARIES_PATH, PACKAGES_PATH, TEAM_PATH, ConflictError, StateRepo, SyncResult
 from ..status import BoardStatus, compute_status
-from ..suites import IMAGE, SuiteStore
+from ..packages import IMAGE, PackageStore
 from . import terms
 from .workers import CallJob, ReleasesJob
 
 SYNC_INTERVAL_MS = 5 * 60 * 1000
 RELEASES_INTERVAL_MS = 10 * 60 * 1000   # look for new builds now and then, so nobody has to
 BUILDING_POLL_MS = 60 * 1000            # while GitHub builds a commit, look every minute
-_FRIENDLY = {BOARDS_PATH: "the board list", SUITES_PATH: f"the {terms.sets_}", LIBRARIES_PATH: "tools and libraries",
+_FRIENDLY = {BOARDS_PATH: "the board list", PACKAGES_PATH: f"the {terms.sets_}", LIBRARIES_PATH: "tools and libraries",
              BOOTLOADERS_PATH: "the bootloaders", TEAM_PATH: "the team list"}
 BUS_INTERVAL_MS = 10 * 1000
 
@@ -31,7 +31,7 @@ class AppState(QObject):
     boards_changed = Signal()
     releases_changed = Signal(str)   # board_id
     history_changed = Signal(str)    # board_id
-    suites_changed = Signal()
+    packages_changed = Signal()
     message = Signal(str)            # status bar text
     sync_status = Signal(str)        # short text for the toolbar
     libraries_changed = Signal()     # list or "used by" info changed
@@ -40,7 +40,7 @@ class AppState(QObject):
     team_changed = Signal()          # the team list or who is signed in changed: re-check permissions
 
     def __init__(self, settings: Settings | None = None, history: History | None = None,
-                 suites: SuiteStore | None = None, boards: list[Board] | None = None,
+                 packages: PackageStore | None = None, boards: list[Board] | None = None,
                  libraries: LibraryStore | None = None, bootloaders=None, team=None):
         super().__init__()
         from ..bootloaders import BootloaderStore
@@ -49,7 +49,7 @@ class AppState(QObject):
         self.team = team if team is not None else TeamStore()
         self.settings = settings or Settings.load()
         self.history = history or History()
-        self.suites = suites or SuiteStore()
+        self.packages = packages or PackageStore()
         self.libraries = libraries or LibraryStore()
         self.library_info: dict = {}
         self.library_unlisted: dict = {}   # repo -> board ids: submodules of boards not in the list
@@ -197,10 +197,10 @@ class AppState(QObject):
 
         self._run(lambda: fetch_info(GitHubClient(token), libs, boards, refs), done, failed)
 
-    def suites_edited(self, what: str = "Update suites") -> None:
-        self.suites.save()
-        self.suites_changed.emit()
-        self._push_shared("suites", SUITES_PATH, self.suites.dumps(), what)
+    def packages_edited(self, what: str = "Update packages") -> None:
+        self.packages.save()
+        self.packages_changed.emit()
+        self._push_shared("packages", PACKAGES_PATH, self.packages.dumps(), what)
 
     # shared state ------------------------------------------------------------
     @property
@@ -250,14 +250,14 @@ class AppState(QObject):
                 self.boards_changed.emit()
             except ValueError as exc:
                 self.message.emit(f"Shared boards.yaml is invalid, kept local copy: {exc}")
-        if res.suites_text is not None:
+        if res.packages_text is not None:
             try:
-                self.suites.loads(res.suites_text)
-                self.suites.save()
-                self.suites_changed.emit()
+                self.packages.loads(res.packages_text)
+                self.packages.save()
+                self.packages_changed.emit()
                 self.keep_offline()   # someone's new package: have its files for the track
             except (ValueError, TypeError) as exc:
-                self.message.emit(f"Shared suites.json is invalid, kept local copy: {exc}")
+                self.message.emit(f"Shared packages.json is invalid, kept local copy: {exc}")
         if res.libraries_text is not None:
             try:
                 self.libraries.loads(res.libraries_text)
@@ -295,8 +295,8 @@ class AppState(QObject):
             self._push_shared("boards", BOARDS_PATH, boards_to_text(self.boards), "Add board list")
         if LIBRARIES_PATH in res.missing:
             self._push_shared("libraries", LIBRARIES_PATH, self.libraries.dumps(), "Add tools and libraries")
-        if SUITES_PATH in res.missing:
-            self._push_shared("suites", SUITES_PATH, self.suites.dumps(), "Add suites")
+        if PACKAGES_PATH in res.missing:
+            self._push_shared("packages", PACKAGES_PATH, self.packages.dumps(), "Add packages")
         self._emit_sync_status()
         if self._sync_again:
             self._sync_again = False
@@ -475,10 +475,10 @@ class AppState(QObject):
         """What to have on this PC for the track: each package's files and what's on the car.
         (board, release or None, image hash or None)."""
         out, seen = [], set()
-        for suite in self.suites.suites:
-            for bid in suite.boards():
+        for package in self.packages.packages:
+            for bid in package.boards():
                 b = self.board(bid)
-                entry = suite.wanted(bid)
+                entry = package.wanted(bid)
                 if not b or (bid, entry) in seen:
                     continue
                 seen.add((bid, entry))
@@ -487,17 +487,17 @@ class AppState(QObject):
                     continue
                 rel = self.find_release(bid, entry)
                 if rel is not None and rel.pick_asset(b.asset):
-                    out.append((b, rel, suite.images.get(bid)))
-                elif suite.images.get(bid):
-                    out.append((b, None, suite.images[bid]))
+                    out.append((b, rel, package.images.get(bid)))
+                elif package.images.get(bid):
+                    out.append((b, None, package.images[bid]))
         return out
 
-    def ready_offline(self, suite) -> bool:
+    def ready_offline(self, package) -> bool:
         """Every file the package needs is on this PC, so it loads with no internet."""
         from ..github import is_cached
 
-        for bid in suite.boards():
-            b, entry = self.board(bid), suite.wanted(bid)
+        for bid in package.boards():
+            b, entry = self.board(bid), package.wanted(bid)
             if b is None:
                 continue
             if entry.startswith(IMAGE):
@@ -506,19 +506,19 @@ class AppState(QObject):
                 continue
             rel = self.find_release(bid, entry)
             asset = rel.pick_asset(b.asset) if rel else None
-            kept = suite.images.get(bid)
+            kept = package.images.get(bid)
             if not ((asset is not None and is_cached(b.repo, rel, asset)) or (kept and self._kept(kept))):
                 return False
-        return bool(suite.boards())
+        return bool(package.boards())
 
-    def keep_package(self, suite) -> None:
+    def keep_package(self, package) -> None:
         """Keep the exact file of every GitHub build in a package, by its image hash: on this PC
         and in the shared repo. GitHub deletes CI build files after 90 days and only lists recent
         builds, so without this an older package would stop loading."""
         todo = []
-        for bid in suite.boards():
-            b, entry = self.board(bid), suite.wanted(bid)
-            if not b or entry.startswith(IMAGE) or suite.images.get(bid):
+        for bid in package.boards():
+            b, entry = self.board(bid), package.wanted(bid)
+            if not b or entry.startswith(IMAGE) or package.images.get(bid):
                 continue
             rel = self.find_release(bid, entry)
             asset = rel.pick_asset(b.asset) if rel else None
@@ -526,7 +526,7 @@ class AppState(QObject):
                 todo.append((b, rel, asset))
         if not todo:
             return
-        token, suite_id = self.settings.github_token, suite.id
+        token, package_id = self.settings.github_token, package.id
 
         def work():
             from ..github import GitHubClient
@@ -542,13 +542,13 @@ class AppState(QObject):
             return kept
 
         def done(kept: dict):
-            s = self.suites.get(suite_id)
+            s = self.packages.get(package_id)
             if s is None or not kept:
                 return
             for bid, (digest, path) in kept.items():
                 self.save_binary(digest, path)
                 s.images[bid] = digest
-            self.suites_edited(f"Keep the files of {terms.set_} {s.name}")
+            self.packages_edited(f"Keep the files of {terms.set_} {s.name}")
 
         self._run(work, done, lambda _e: None)
 
@@ -746,7 +746,7 @@ class AppState(QObject):
         """Whether the board is on a package's entry: a CI build or release by commit, or a local
         build by its exact image hash."""
         from ..localbuild import LocalBuild
-        from ..suites import IMAGE
+        from ..packages import IMAGE
 
         if entry.startswith(IMAGE):
             cur = self.history.current(board_id)
@@ -754,29 +754,29 @@ class AppState(QObject):
             return bool(build and build.image == entry[len(IMAGE):])
         return self.runs(board_id, entry)
 
-    def differs(self, suite) -> list[str]:
+    def differs(self, package) -> list[str]:
         """Board ids the package would change."""
-        return [bid for bid in suite.boards() if self.board(bid) and not self.entry_matches(bid, suite.wanted(bid))]
+        return [bid for bid in package.boards() if self.board(bid) and not self.entry_matches(bid, package.wanted(bid))]
 
     def car_state(self):
         """("matches", package, []) when the car is in some package's state (the last saved or
         loaded one first), ("changed", last package, [board ids]) when it has moved on from the
         last one, or None when there are no packages."""
-        suites = [s for s in self.suites.suites if s.boards()]
-        last = self.suites.active
-        for s in ([last] if last in suites else []) + [s for s in suites if s is not last]:
+        packages = [s for s in self.packages.packages if s.boards()]
+        last = self.packages.active
+        for s in ([last] if last in packages else []) + [s for s in packages if s is not last]:
             if not self.differs(s):
                 return "matches", s, []
         if last is not None:
             return "changed", last, self.differs(last)
-        return ("other", None, []) if suites else None
+        return ("other", None, []) if packages else None
 
     def local_builds(self) -> dict[str, list[tuple[str, str]]]:
         """Per board, the local builds that have been programmed (newest first), as package
         entries ("image:<hash>", label): their exact files are kept, so a package made after
         testing can include them."""
         from ..localbuild import LocalBuild
-        from ..suites import IMAGE
+        from ..packages import IMAGE
         from .home import day
 
         out: dict[str, list[tuple[str, str]]] = {}
@@ -797,7 +797,7 @@ class AppState(QObject):
                 (IMAGE + build.image, f"Local build{base} · {day(rec.finished_at)}{who}"))
         return out
 
-    def export_package(self, suite, dest) -> list[str]:
+    def export_package(self, package, dest) -> list[str]:
         """Write a zip with every board's firmware file in the package, plus manifest.json saying
         which board, build, commit and image hash each one is. Runs on a worker thread. Returns
         the boards that couldn't be included (with why)."""
@@ -806,16 +806,16 @@ class AppState(QObject):
 
         from ..github import GitHubClient, _safe
         from ..image import hash_file
-        from ..suites import IMAGE
+        from ..packages import IMAGE
 
         gh = GitHubClient(self.settings.github_token)
-        manifest, missing = {"package": suite.name, "made": suite.created, "boards": []}, []
+        manifest, missing = {"package": package.name, "made": package.created, "boards": []}, []
         with zipfile.ZipFile(dest, "w", zipfile.ZIP_DEFLATED) as z:
-            for bid in suite.boards():
+            for bid in package.boards():
                 b = self.board(bid)
                 if b is None:
                     continue
-                entry, label = suite.wanted(bid), suite.label(bid)
+                entry, label = package.wanted(bid), package.label(bid)
                 try:
                     if entry.startswith(IMAGE):
                         path, commit = self.fetch_binary(entry[len(IMAGE):]), self.build_for_image(
@@ -890,10 +890,10 @@ class AppState(QObject):
         cs = self.car_state()
         if cs is None:
             return "No packages"
-        kind, suite, _ = cs
+        kind, package, _ = cs
         if kind == "other":
             return f"Not a saved {terms.set_}"
-        return f"Car matches {suite.name}" if kind == "matches" else f"Changed since {suite.name}"
+        return f"Car matches {package.name}" if kind == "matches" else f"Changed since {package.name}"
 
     def newer_builds(self, board_id: str) -> int:
         """How many CI builds (on the car build's branch) or releases are newer than what's on the

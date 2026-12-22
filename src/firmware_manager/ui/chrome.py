@@ -179,7 +179,7 @@ class ThemeFade(QWidget):
 
 
 class Toast(QWidget):
-    """A short message in a small card just above the footer, e.g. "suites.json was changed by
+    """A short message in a small card just above the footer, e.g. "packages.json was changed by
     someone else". Fades in, stays a few seconds (longer for longer text), fades out; a click
     dismisses it. Painted with an alpha, no graphics effects."""
 

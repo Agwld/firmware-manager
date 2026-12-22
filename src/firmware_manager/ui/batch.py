@@ -8,7 +8,7 @@ from PySide6.QtWidgets import QLabel, QProgressBar
 from . import terms, theme
 from .sheet import SafetyOrLog, Section, Sheet
 from .state import AppState
-from ..suites import IMAGE
+from ..packages import IMAGE
 from .workers import FlashRun
 
 
@@ -16,10 +16,10 @@ class BatchFlashDialog(Sheet):
     """Load a package: program each board that isn't already in the package's state, one after
     another. Boards set to "Leave as is", and boards already on their build, aren't touched."""
 
-    def __init__(self, state: AppState, suite, parent=None):
+    def __init__(self, state: AppState, package, parent=None):
 
-        self.suite = suite
-        super().__init__(f"Load the {suite.name} {terms.set_}", parent=parent, width=660)
+        self.package = package
+        super().__init__(f"Load the {package.name} {terms.set_}", parent=parent, width=660)
         self.state = state
         self.run: FlashRun | None = None
         self.queue: list[tuple] = []   # (board, entry, release, asset)
@@ -33,18 +33,18 @@ class BatchFlashDialog(Sheet):
         grid.setColumnMinimumWidth(0, 0)
         self.status: dict[str, QLabel] = {}
         self.bars: dict[str, QProgressBar] = {}
-        for i, bid in enumerate(suite.boards()):
+        for i, bid in enumerate(package.boards()):
             b = state.board(bid)
             if not b:
                 continue
-            entry = suite.wanted(bid)
+            entry = package.wanted(bid)
             local = entry.startswith(IMAGE)
             rel = None if local else state.find_release(bid, entry)   # by tag, or by commit once tagged
-            want = suite.label(bid) if local else (rel.tag if rel else entry)
+            want = package.label(bid) if local else (rel.tag if rel else entry)
             asset = rel.pick_asset(b.asset) if rel else None
-            if not local and asset is None and suite.images.get(bid):
+            if not local and asset is None and package.images.get(bid):
                 # GitHub no longer has it (or we're offline): use the file the package kept
-                entry, local, rel = IMAGE + suite.images[bid], True, None
+                entry, local, rel = IMAGE + package.images[bid], True, None
             name = QLabel(f"<b>{b.name}</b>")
             change = QLabel(f"{state.version_on_car(bid) or 'No record'}  →  {want}")
             change.setObjectName("muted")
@@ -123,21 +123,21 @@ class BatchFlashDialog(Sheet):
             from PySide6.QtWidgets import QApplication
             QApplication.alert(self)   # flash the taskbar if someone switched away
             if all(v == "ok" for v in self.results.values()):   # the car is in this package's state now
-                self.state.suites.active_id = self.suite.id
-                self.state.suites_edited(f"Load {terms.set_} {self.suite.name}")
-                self.state.keep_package(self.suite)   # if it was saved offline, keep its files now
+                self.state.packages.active_id = self.package.id
+                self.state.packages_edited(f"Load {terms.set_} {self.package.name}")
+                self.state.keep_package(self.package)   # if it was saved offline, keep its files now
             self.state.sync()
             return
         b, entry, rel, asset = self.queue.pop(0)
         st, bar = self.status[b.id], self.bars[b.id]
         st.setText("Programming…")
-        self.log.appendPlainText(f"--- {b.name}: {self.suite.label(b.id)}")
+        self.log.appendPlainText(f"--- {b.name}: {self.package.label(b.id)}")
         if rel is not None:
             run = FlashRun(b, self.state.settings, self.state.history, release=rel, asset=asset)
         else:   # a local build kept in the shared repo by its image hash
             image = entry.split(":", 1)[1]
             build = self.state.build_for_image(image)
-            wanted = self.suite.wanted(b.id) or ""
+            wanted = self.package.wanted(b.id) or ""
             tag = None
             if not wanted.startswith(IMAGE):   # a GitHub build the package kept: record it by its name
                 build, tag = None, wanted

@@ -1,4 +1,4 @@
-"""Firmware packages (called suites in code and in the shared repo): a named state of the car.
+"""Firmware packages: a named state of the car.
 
 A package is an exact build per board, e.g. "Launch control" = VCU 8b36257, Dash v1.5. It's
 made either by planning it from CI builds before testing, or by saving whatever is on the car
@@ -23,8 +23,12 @@ IGNORE = "ignore"
 IMAGE = "image:"
 
 
+FILE = "packages.json"
+OLD_FILE, OLD_KEY = "suites.json", "suites"   # names used before the rename; still read
+
+
 @dataclass
-class Suite:
+class Package:
     id: str
     name: str
     created: str = field(default_factory=lambda: date.today().isoformat())
@@ -46,15 +50,22 @@ class Suite:
         return [b for b in self.versions if self.wanted(b)]
 
 
-class SuiteStore:
+class PackageStore:
     def __init__(self, path: Path | None = None):
-        self.path = Path(path) if path else user_data_dir() / "suites.json"
-        self.suites: list[Suite] = []
+        self.path = Path(path) if path else user_data_dir() / FILE
+        self.packages: list[Package] = []
         self.active_id: str = ""   # the package last saved or loaded: "changed since" compares to it
         self.load()
 
     def load(self) -> None:
         if not self.path.exists():
+            old = self.path.with_name(OLD_FILE)   # saved before packages were renamed from "suites"
+            if self.path.name == FILE and old.exists():
+                try:
+                    self.loads(old.read_text(encoding="utf-8"))
+                    self.save()
+                except (OSError, ValueError, TypeError):
+                    pass
             return
         try:
             self.loads(self.path.read_text(encoding="utf-8"))
@@ -63,41 +74,41 @@ class SuiteStore:
 
     def loads(self, text: str) -> None:
         raw = json.loads(text)
-        self.suites = [Suite(**{k: v for k, v in s.items() if k in Suite.__dataclass_fields__})
-                       for s in raw.get("suites", [])]
+        self.packages = [Package(**{k: v for k, v in s.items() if k in Package.__dataclass_fields__})
+                         for s in raw.get("packages", raw.get(OLD_KEY, []))]
         self.active_id = raw.get("active_id", "")
 
     def dumps(self) -> str:
-        data = {"active_id": self.active_id, "suites": [asdict(s) for s in self.suites]}
+        data = {"active_id": self.active_id, "packages": [asdict(s) for s in self.packages]}
         return json.dumps(data, indent=2)
 
     def save(self) -> None:
         self.path.write_text(self.dumps(), encoding="utf-8")
 
     @property
-    def active(self) -> Suite | None:
-        return next((s for s in self.suites if s.id == self.active_id), None)
+    def active(self) -> Package | None:
+        return next((s for s in self.packages if s.id == self.active_id), None)
 
-    def get(self, suite_id: str) -> Suite | None:
-        return next((s for s in self.suites if s.id == suite_id), None)
+    def get(self, package_id: str) -> Package | None:
+        return next((s for s in self.packages if s.id == package_id), None)
 
-    def upsert(self, suite: Suite) -> Suite:
-        if not suite.id:
-            suite.id = "suite_" + uuid.uuid4().hex[:8]
-        existing = self.get(suite.id)
+    def upsert(self, package: Package) -> Package:
+        if not package.id:
+            package.id = "package_" + uuid.uuid4().hex[:8]
+        existing = self.get(package.id)
         if existing:
-            self.suites[self.suites.index(existing)] = suite
+            self.packages[self.packages.index(existing)] = package
         else:
-            self.suites.insert(0, suite)
+            self.packages.insert(0, package)
         self.save()
-        return suite
+        return package
 
-    def delete(self, suite_id: str) -> None:
-        self.suites = [s for s in self.suites if s.id != suite_id]
-        if self.active_id == suite_id:
-            self.active_id = self.suites[0].id if self.suites else ""
+    def delete(self, package_id: str) -> None:
+        self.packages = [s for s in self.packages if s.id != package_id]
+        if self.active_id == package_id:
+            self.active_id = self.packages[0].id if self.packages else ""
         self.save()
 
-    def set_active(self, suite_id: str) -> None:
-        self.active_id = suite_id
+    def set_active(self, package_id: str) -> None:
+        self.active_id = package_id
         self.save()
