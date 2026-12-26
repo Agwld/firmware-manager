@@ -138,41 +138,21 @@ class LibrariesPage(QWidget):
     def __init__(self, state: AppState):
         super().__init__()
         self.state = state
-        outer = QVBoxLayout(self)
-        outer.setContentsMargins(64, 18, 64, 20)
-        outer.setSpacing(0)
-        top = QHBoxLayout()
-        top.addWidget(_link("‹  All boards", self.back.emit))
-        top.addStretch()
-        top.addWidget(_link("Refresh", state.refresh_libraries))
-        self.add_link = _link("Add", self.add)
-        top.addWidget(self.add_link)
-        outer.addLayout(top)
-        outer.addSpacing(22)
-        title = QLabel("Tools and libraries")
-        title.setObjectName("h1")
-        outer.addWidget(title)
-        outer.addSpacing(16)
-
-        self.host = QWidget()
-        self.list = QVBoxLayout(self.host)
-        self.list.setContentsMargins(0, 0, 0, 0)
-        self.list.setSpacing(14)
-        area = QScrollArea()
-        area.setWidgetResizable(True)
-        area.setFrameShape(QFrame.NoFrame)
-        area.setWidget(self.host)
-        area.setStyleSheet("QScrollArea, QScrollArea > QWidget > QWidget { background: transparent; }")
-        outer.addWidget(area, 1)
+        from .pagekit import PageFrame, button
+        frame = PageFrame(self, "Tools and libraries", "Shared code the boards pull in as git submodules, "
+                                                       "and where each board's copy stands.")
+        frame.actions.addWidget(_link("Refresh", state.refresh_libraries))
+        self.add_link = button("Add", self.add, primary=True)
+        frame.actions.addWidget(self.add_link)
+        self.list = frame.scroll_list(12)
+        self.host = frame.host
         state.libraries_changed.connect(self.refresh)
         state.team_changed.connect(self.refresh)
         self.refresh()
 
     def refresh(self) -> None:
-        while self.list.count():
-            w = self.list.takeAt(0).widget()
-            if w:
-                w.deleteLater()
+        from .pagekit import clear
+        clear(self.list)
         self.add_link.setVisible(self.state.can("admin"))
         for lib in sorted(self.state.libraries.libraries, key=lambda x: x.name.lower()):
             self.list.addWidget(LibraryRow(self, lib))

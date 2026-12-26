@@ -147,13 +147,15 @@ class ThemeFade(QWidget):
     window, the new theme is applied underneath, and the picture fades out. Only a picture is
     being drawn while it fades, so it stays smooth."""
 
-    def __init__(self, window: QWidget, duration: int = 260):
+    def __init__(self, window: QWidget, duration: int = 260, area: QWidget | None = None):
+        # `area`: fade only that part (e.g. the pages, not the header and footer), background included
         host = window.centralWidget() if hasattr(window, "centralWidget") else window
         super().__init__(host)
         self.setAttribute(Qt.WA_TransparentForMouseEvents)
-        self._pm = host.grab()
+        rect = area.geometry() if area is not None else host.rect()
+        self._pm = host.grab(rect)
         self._a = 1.0
-        self.setGeometry(host.rect())
+        self.setGeometry(rect)
         self.raise_()
         self.show()
         self.anim = QVariantAnimation(self)

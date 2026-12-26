@@ -363,8 +363,12 @@ class BoardPage(QWidget):
         text, key = board_chip(self.state, b.id)   # same words as the board's tile
         bg, fg = theme.chip_colors(key)
         self.pill.setText(text)
-        self.pill.setStyleSheet(f"QLabel {{ background:{bg}; color:{fg}; border:1px solid transparent; "
-                                "border-radius:3px; padding:0 11px; font-size:%spt; font-weight:600; }" % theme.SMALL)
+        if key in ("ok", "na", ""):   # like the tile: colour is kept for problems, the rest is plain text
+            self.pill.setStyleSheet(f"QLabel {{ background:transparent; color:{P.muted}; border:none; "
+                                    "padding:0; font-size:%spt; }" % theme.BODY)
+        else:
+            self.pill.setStyleSheet(f"QLabel {{ background:{bg}; color:{fg}; border:1px solid transparent; "
+                                    "border-radius:3px; padding:0 11px; font-size:%spt; font-weight:600; }" % theme.SMALL)
         self.pill.setFixedHeight(24)
         note = self._bootloader_note()
         self.bl_lbl.setText(note)

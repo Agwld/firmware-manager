@@ -417,6 +417,9 @@ class BoardCard(Card):
             version = version[len("local:"):].replace("+modified", "").replace("unknown", "—")
         text, key = getattr(self, "_chip", None) or self.chip()
         # the version has its own line, so it's never cut short; colour is kept for problems
+        if version == "—":   # nothing recorded and the board hasn't said: say so, quietly
+            version = "No record"
+            p.setPen(QColor(P.muted))
         p.drawText(QRectF(x, 212, w, 20), Qt.AlignLeft | Qt.AlignVCenter,
                    p.fontMetrics().elidedText(version, Qt.ElideRight, int(w)))
         cf = QFont(f)

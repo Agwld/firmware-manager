@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 from PySide6.QtCore import Qt, Signal
-from PySide6.QtWidgets import QComboBox, QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton, QScrollArea, QVBoxLayout, QWidget
+from PySide6.QtWidgets import QComboBox, QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton, QVBoxLayout, QWidget
 
 from ..team import ROLE_NAMES, ROLE_TEXT, ROLES
-from .libraries import _link
+from .pagekit import PageFrame, clear, empty_state, link as _link
 from .sheet import notify
 from .state import AppState
 
@@ -27,23 +27,27 @@ class TeamPage(QWidget):
     def __init__(self, state: AppState):
         super().__init__()
         self.state = state
-        outer = QVBoxLayout(self)
-        outer.setContentsMargins(64, 18, 64, 20)
-        outer.setSpacing(0)
-        top = QHBoxLayout()
-        top.addWidget(_link("‹  All boards", self.back.emit))
-        top.addStretch()
-        outer.addLayout(top)
-        outer.addSpacing(22)
-        title = QLabel("Team")
-        title.setObjectName("h1")
-        outer.addWidget(title)
-        outer.addSpacing(6)
-        roles = QLabel("   ·   ".join(f"<b>{ROLE_NAMES[r]}</b>&nbsp; {ROLE_TEXT[r]}" for r in ROLES))
-        roles.setObjectName("muted")
-        roles.setWordWrap(True)
-        outer.addWidget(roles)
-        outer.addSpacing(16)
+        frame = PageFrame(self, "Team", "Who can do what, by GitHub username.")
+        outer = frame.body
+        cards = QHBoxLayout()   # what each role may do, side by side
+        cards.setSpacing(12)
+        for r in ROLES:
+            c = QFrame()
+            c.setObjectName("panel")
+            v = QVBoxLayout(c)
+            v.setContentsMargins(20, 14, 20, 14)
+            v.setSpacing(3)
+            name = QLabel(ROLE_NAMES[r])
+            name.setObjectName("panelTitle")
+            v.addWidget(name)
+            text = QLabel(ROLE_TEXT[r])
+            text.setObjectName("muted")
+            text.setWordWrap(True)
+            v.addWidget(text)
+            v.addStretch()
+            cards.addWidget(c, 1)
+        outer.addLayout(cards)
+        outer.addSpacing(12)
 
         add = QFrame()
         add.setObjectName("panel")
@@ -62,35 +66,18 @@ class TeamPage(QWidget):
         add_btn.clicked.connect(self._add)
         al.addWidget(add_btn)
         outer.addWidget(add)
-        outer.addSpacing(14)
-
-        self.host = QWidget()
-        self.list = QVBoxLayout(self.host)
-        self.list.setContentsMargins(0, 0, 0, 0)
-        self.list.setSpacing(10)
-        area = QScrollArea()
-        area.setWidgetResizable(True)
-        area.setFrameShape(QFrame.NoFrame)
-        area.setWidget(self.host)
-        area.setStyleSheet("QScrollArea, QScrollArea > QWidget > QWidget { background: transparent; }")
-        outer.addWidget(area, 1)
+        outer.addSpacing(12)
+        self.list = frame.scroll_list(10)
         state.team_changed.connect(self.refresh)
         self.refresh()
 
     def refresh(self) -> None:
-        while self.list.count():
-            w = self.list.takeAt(0).widget()
-            if w:
-                w.setParent(None)
-                w.deleteLater()
+        clear(self.list)
         team = self.state.team
         me = (self.state.settings.github_user or "").lower()
         if not team.members:
-            empty = QLabel("No team list: everyone has every permission. Adding the first person "
-                           "also adds you as an admin.")
-            empty.setObjectName("muted")
-            empty.setWordWrap(True)
-            self.list.addWidget(empty)
+            self.list.addWidget(empty_state("No team list", "Everyone has every permission until the first "
+                                            "person is added. Adding someone also adds you as an admin."))
         order = {r: i for i, r in enumerate(reversed(ROLES))}
         for login, role in sorted(team.members.items(), key=lambda kv: (order[kv[1]], kv[0])):
             f = QFrame()

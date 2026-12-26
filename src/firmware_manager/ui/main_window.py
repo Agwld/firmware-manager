@@ -213,16 +213,26 @@ class MainWindow(QMainWindow):
          "settings": self.open_settings}[key]()
 
     # ------------------------------------------------------------------ pages
+    def _show_page(self, page) -> None:
+        """Switch pages with a short cross-fade (a picture of the old page fading out on top)."""
+        if page is self.stack.currentWidget():
+            return
+        fade = ThemeFade(self, duration=170, area=self.stack) if self.isVisible() else None
+        self.stack.setCurrentWidget(page)
+        if fade:
+            fade.raise_()
+            fade.start()
+
     def go_home(self) -> None:
         if self.page.busy():
             return
         self.home.refresh_all()
-        self.stack.setCurrentWidget(self.home)
+        self._show_page(self.home)
         self.header.set_active(None)
 
     def open_board(self, board_id: str) -> None:
         self.page.show_board(board_id)
-        self.stack.setCurrentWidget(self.page)
+        self._show_page(self.page)
         self.header.set_active(None)
 
     def program_build(self, board_id: str) -> None:
@@ -342,13 +352,13 @@ class MainWindow(QMainWindow):
     def open_bootloaders(self) -> None:
         if self.page.busy():
             return
-        self.stack.setCurrentWidget(self.bootloaders)
+        self._show_page(self.bootloaders)
         self.header.set_active("bootloaders")
 
     def open_team(self) -> None:
         if self.page.busy() or not self.state.can("admin"):
             return
-        self.stack.setCurrentWidget(self.team)
+        self._show_page(self.team)
         self.header.set_active("team")
 
     def _apply_role(self) -> None:
@@ -362,19 +372,19 @@ class MainWindow(QMainWindow):
             return
         if not self.state.library_info:
             self.state.refresh_libraries()
-        self.stack.setCurrentWidget(self.libraries)
+        self._show_page(self.libraries)
         self.header.set_active("libraries")
 
     def open_packages(self) -> None:
         if self.page.busy():
             return
-        self.stack.setCurrentWidget(self.packages)
+        self._show_page(self.packages)
         self.header.set_active("packages")
 
     def open_history(self) -> None:
         if self.page.busy():
             return
-        self.stack.setCurrentWidget(self.history)
+        self._show_page(self.history)
         self.header.set_active("history")
 
     def load_package(self, package_id: str) -> None:

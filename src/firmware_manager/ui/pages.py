@@ -7,7 +7,7 @@ import re
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
-    QFileDialog, QFrame, QHBoxLayout, QHeaderView, QLabel, QPushButton, QScrollArea, QTableWidget,
+    QFileDialog, QFrame, QHBoxLayout, QHeaderView, QLabel, QTableWidget,
     QTableWidgetItem, QVBoxLayout, QWidget,
 )
 
@@ -16,37 +16,8 @@ from ..packages import Package
 from . import terms, theme
 from .dialogs import PackageEditor, _link_button, _made
 from .home import when
-from .libraries import _link
+from .pagekit import PageFrame, button, clear, empty_state
 from .sheet import ask, notify
-
-
-def _page(owner: QWidget, title: str) -> tuple[QVBoxLayout, QHBoxLayout]:
-    """The frame every header page shares: back link, title row (actions go on its right)."""
-    outer = QVBoxLayout(owner)
-    outer.setContentsMargins(64, 18, 64, 20)
-    outer.setSpacing(0)
-    top = QHBoxLayout()
-    top.addWidget(_link("‹  All boards", owner.back.emit))
-    top.addStretch()
-    outer.addLayout(top)
-    outer.addSpacing(22)
-    row = QHBoxLayout()
-    t = QLabel(title)
-    t.setObjectName("h1")
-    row.addWidget(t)
-    row.addStretch()
-    outer.addLayout(row)
-    outer.addSpacing(16)
-    return outer, row
-
-
-def _button(text: str, slot, primary: bool = False) -> QPushButton:
-    b = QPushButton(text)
-    if primary:
-        b.setObjectName("primary")
-    b.setCursor(Qt.PointingHandCursor)
-    b.clicked.connect(slot)
-    return b
 
 
 class PackagesPage(QWidget):
@@ -59,20 +30,12 @@ class PackagesPage(QWidget):
     def __init__(self, state):
         super().__init__()
         self.state = state
-        outer, row = _page(self, f"Firmware {terms.sets_}")
-        self.plan = _button(f"Plan a {terms.set_}", self._new, primary=True)
-        row.addWidget(self.plan)
+        frame = PageFrame(self, f"Firmware {terms.sets_}",
+                          "Saved states of the whole car: an exact build for every board.")
+        self.plan = button(f"Plan a {terms.set_}", self._new, primary=True)
+        frame.actions.addWidget(self.plan)
         self.plan.setVisible(state.can("admin"))   # after it's in the row
-        self.host = QWidget()
-        self.list = QVBoxLayout(self.host)
-        self.list.setContentsMargins(0, 0, 0, 0)
-        self.list.setSpacing(10)
-        area = QScrollArea()
-        area.setWidgetResizable(True)
-        area.setFrameShape(QFrame.NoFrame)
-        area.setWidget(self.host)
-        area.setStyleSheet("QScrollArea, QScrollArea > QWidget > QWidget { background: transparent; }")
-        outer.addWidget(area, 1)
+        self.list = frame.scroll_list(10)
         for sig in (state.packages_changed, state.team_changed, state.history_changed, state.releases_changed):
             sig.connect(lambda *_: self.refresh() if self.isVisible() else None)
         self.refresh()
@@ -84,16 +47,13 @@ class PackagesPage(QWidget):
     def refresh(self) -> None:
         P = theme.P
         self.plan.setVisible(self.state.can("admin"))
-        while self.list.count():
-            w = self.list.takeAt(0).widget()
-            if w:
-                w.setParent(None)
-                w.deleteLater()
+        clear(self.list)
         packages = self.state.packages.packages
         if not packages:
-            empty = QLabel(f"No {terms.sets_}.")
-            empty.setObjectName("muted")
-            self.list.addWidget(empty)
+            self.list.addWidget(empty_state(
+                f"No {terms.sets_} yet",
+                "Plan one before testing, or after it from the builds that were tested.",
+                button(f"Plan a {terms.set_}", self._new, primary=True) if self.state.can("admin") else None))
         for s in packages:
             changes = self.state.differs(s)
             card = QFrame()
@@ -108,7 +68,9 @@ class PackagesPage(QWidget):
             info.addWidget(QLabel(f"<span style='font-weight:600; font-size:{theme.SUB}pt'>{s.name}</span>{chip}"))
             n = len(s.boards())
             offline = self.state.ready_offline(s)
+            differ = len(changes)
             meta = QLabel(f"{n} board{'s' if n != 1 else ''}  ·  made {_made(s.created)}"
+                          + (f"  ·  {differ} differ{'s' if differ == 1 else ''} from the car" if differ else "")
                           + ("  ·  ready offline" if offline else ""))
             meta.setObjectName("muted")
             info.addWidget(meta)
@@ -179,8 +141,9 @@ class HistoryPage(QWidget):
     def __init__(self, state):
         super().__init__()
         self.state = state
-        outer, row = _page(self, "Programming history")
-        row.addWidget(_button("Export CSV…", self._export))
+        frame = PageFrame(self, "Programming history", "Every board, from every PC on the team, newest first.")
+        frame.actions.addWidget(button("Export CSV…", self._export))
+        outer = frame.body
         panel = QFrame()
         panel.setObjectName("panel")
         pl = QVBoxLayout(panel)
@@ -194,10 +157,11 @@ class HistoryPage(QWidget):
         self.table.setFocusPolicy(Qt.NoFocus)
         self.table.horizontalHeader().setDefaultAlignment(Qt.AlignLeft | Qt.AlignVCenter)
         pl.addWidget(self.table, 1)
-        self.empty = QLabel("Nothing programmed yet.")
-        self.empty.setObjectName("muted")
-        pl.addWidget(self.empty)
         outer.addWidget(panel, 1)
+        self.panel = panel
+        self.empty = empty_state("Nothing programmed yet", "Each programming, by anyone on the team, shows here.")
+        outer.addWidget(self.empty)
+        self.empty.hide()
         state.history_changed.connect(lambda *_: self.refresh() if self.isVisible() else None)
 
     def showEvent(self, e) -> None:
@@ -230,7 +194,7 @@ class HistoryPage(QWidget):
         t.setUpdatesEnabled(True)
         t.resizeColumnsToContents()
         t.horizontalHeader().setSectionResizeMode(6, QHeaderView.Stretch)
-        t.setVisible(bool(recs))
+        self.panel.setVisible(bool(recs))
         self.empty.setVisible(not recs)
 
     def _export(self) -> None:

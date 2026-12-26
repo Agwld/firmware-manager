@@ -8,14 +8,14 @@ from pathlib import Path
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (
-    QComboBox, QFileDialog, QFrame, QHBoxLayout, QLabel, QPushButton, QScrollArea, QVBoxLayout, QWidget,
+    QComboBox, QFileDialog, QFrame, QHBoxLayout, QLabel, QPushButton, QVBoxLayout, QWidget,
 )
 
 from ..bootloaders import FAMILIES, Bootloader, check_bootloader
 from ..image import ImageError, hash_file, load
 from . import theme
 from .home import ago
-from .libraries import _link
+from .pagekit import PageFrame, button, clear, empty_state, link as _link
 from .sheet import Section, Sheet, ask, notify
 from .state import AppState
 
@@ -42,43 +42,17 @@ def _texts(title: str, sub: str) -> QVBoxLayout:
     return v
 
 
-def _heading(text: str) -> QLabel:
-    h = QLabel(text)
-    h.setObjectName("panelTitle")
-    return h
-
-
 class BootloadersPage(QWidget):
     back = Signal()
 
     def __init__(self, state: AppState):
         super().__init__()
         self.state = state
-        outer = QVBoxLayout(self)
-        outer.setContentsMargins(64, 18, 64, 20)
-        outer.setSpacing(0)
-        top = QHBoxLayout()
-        top.addWidget(_link("‹  All boards", self.back.emit))
-        top.addStretch()
-        self.add_link = _link("Add bootloader", self.add)
-        top.addWidget(self.add_link)
-        outer.addLayout(top)
-        outer.addSpacing(22)
-        title = QLabel("Bootloaders")
-        title.setObjectName("h1")
-        outer.addWidget(title)
-        outer.addSpacing(16)
-
-        self.host = QWidget()
-        self.list = QVBoxLayout(self.host)
-        self.list.setContentsMargins(0, 0, 0, 0)
-        self.list.setSpacing(10)
-        area = QScrollArea()
-        area.setWidgetResizable(True)
-        area.setFrameShape(QFrame.NoFrame)
-        area.setWidget(self.host)
-        area.setStyleSheet("QScrollArea, QScrollArea > QWidget > QWidget { background: transparent; }")
-        outer.addWidget(area, 1)
+        frame = PageFrame(self, "Bootloaders", "One OpenBLT bootloader per chip family. Each board gets its "
+                                               "own CAN IDs when it's installed over an ST-Link.")
+        self.add_link = button("Add bootloader", self.add, primary=True)
+        frame.actions.addWidget(self.add_link)
+        self.list = frame.scroll_list(10)
         for sig in (state.bootloaders_changed, state.boards_changed, state.team_changed):
             sig.connect(self.refresh)
         state.history_changed.connect(lambda _b: self.refresh())
@@ -86,18 +60,14 @@ class BootloadersPage(QWidget):
 
     # ------------------------------------------------------------------ list
     def refresh(self) -> None:
-        while self.list.count():
-            w = self.list.takeAt(0).widget()
-            if w:
-                w.deleteLater()
+        clear(self.list)
         st = self.state
         admin = st.can("admin")
-        self.add_link.setVisible(admin)
-        self.list.addWidget(_heading("Files"))
+        self.add_link.setVisible(admin and bool(st.bootloaders.items))   # the empty panel has its own
         if not st.bootloaders.items:
-            empty = QLabel("No bootloaders. Add an OpenBLT .elf for each chip family.")
-            empty.setObjectName("muted")
-            self.list.addWidget(empty)
+            self.list.addWidget(empty_state(
+                "No bootloaders yet", "Add the OpenBLT .elf built for each chip family, e.g. STM32F7.",
+                button("Add bootloader", self.add, primary=True) if admin else None))
         for bl in st.bootloaders.items:
             f, lay = _row()
             when = ""
