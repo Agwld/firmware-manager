@@ -87,7 +87,8 @@ class AppState(QObject):
         self.busy = lambda: False              # set by the main window: True while flashing
         self._probing = False
         self.bus_timer = QTimer(self)
-        self.bus_timer.timeout.connect(self.probe)
+        self.bus_timer.timeout.connect(self._bus_tick)
+        self._bus_ticks = 0
         self.bus_timer.start(BUS_INTERVAL_MS)
 
     # boards ------------------------------------------------------------------
@@ -392,7 +393,9 @@ class AppState(QObject):
             job.signals.done.connect(self._on_releases)
             job.signals.failed.connect(self._on_releases_failed)
             job.setAutoDelete(False)
-            self._jobs.add(job)
+            self._jobs.add(job)   # dropped when it reports: Qt still runs it until then
+            job.signals.done.connect(lambda *_a, j=job: self._jobs.discard(j))
+            job.signals.failed.connect(lambda *_a, j=job: self._jobs.discard(j))
             self.pool.start(job)
             self.releases_changed.emit(b.id)
 
@@ -426,7 +429,6 @@ class AppState(QObject):
         self.release_errors.pop(board_id, None)
         self.releases_saved[board_id] = datetime.now()   # when the list was last fetched
         self._save_cached_releases(board_id, releases)
-        self._reap()
         self.releases_changed.emit(board_id)
         self.keep_offline()
 
@@ -434,7 +436,6 @@ class AppState(QObject):
         self.loading.discard(board_id)
         self.release_errors[board_id] = msg
         self.releases.setdefault(board_id, None)
-        self._reap()
         quiet = board_id in self._quiet
         self._quiet.discard(board_id)
         if board_id not in self.releases_saved and not quiet:   # with a saved list the page says it's offline
@@ -582,10 +583,6 @@ class AppState(QObject):
 
         self._run(work, finished, finished)
 
-    def _reap(self) -> None:
-        if not self.loading:
-            self._jobs.clear()
-
     # status ------------------------------------------------------------------
     # bus ---------------------------------------------------------------------
     def _answered_path(self):
@@ -605,10 +602,19 @@ class AppState(QObject):
         from ..bus import detect_adapters
 
         def done(found):
-            self.adapters = found
-            self.bus_changed.emit()
+            if found != self.adapters:   # quiet when nothing changed
+                self.adapters = found
+                self.bus_changed.emit()
 
         self._run(detect_adapters, done, lambda _e: None)
+
+    def _bus_tick(self) -> None:
+        """Every 10 s: ask the boards what they run; every 30 s also look for adapters again, so
+        one plugged in after the app started is picked up."""
+        self._bus_ticks += 1
+        if self._bus_ticks % 3 == 0 and not self.busy():
+            self.detect_adapters()
+        self.probe()
 
     def probe(self) -> None:
         """Ask the boards on the bus what they run (CAN only, never during a flash)."""
@@ -624,7 +630,10 @@ class AppState(QObject):
             self.apply_probe(found)
 
         def failed(exc):
+            from ..bus import BusBusy
             self._probing = False
+            if isinstance(exc, BusBusy):   # programming has the adapter: keep what we knew
+                return
             self.reported, self.bus_error = {}, str(exc)
             self.bus_changed.emit()
 

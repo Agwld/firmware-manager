@@ -1173,3 +1173,37 @@ def test_team_page_keeps_an_admin(window, monkeypatch):
     page._set_role("adam", "programmer")
     assert st.role == "programmer"
     assert not window.header.buttons["team"].isVisibleTo(window.header) and window.stack.currentWidget() is not page
+
+
+def test_only_programming_that_touched_the_board_is_recorded(tmp_path, srec, monkeypatch):
+    from firmware_manager.config import load_boards
+    from firmware_manager.github import Asset, GitHubClient, Release
+    from firmware_manager.ui.workers import FlashRun
+
+    board, h = load_boards()[0], History(tmp_path / "h.db")
+    rel = Release(tag="v1", name="v1", published_at=None, prerelease=False, draft=False, body="",
+                  html_url="", assets=[Asset("fw.srec", 10, "u", "")])
+
+    def boom(*a, **k):
+        raise ConnectionError("offline")
+    monkeypatch.setattr(GitHubClient, "download", boom)
+    FlashRun(board, Settings(backend="simulated"), h, release=rel, asset=rel.assets[0]).run()
+    assert h.last_attempt(board.id) is None   # the download failed: the board is as it was
+
+    FlashRun(board, Settings(backend="simulated"), h, local_file=srec()).run()
+    assert h.last_attempt(board.id).success
+
+
+def test_bus_check_skips_while_programming_holds_the_adapter(monkeypatch):
+    import sys
+    import types
+
+    import pytest
+
+    from firmware_manager import bus
+    from firmware_manager.config import load_boards
+
+    monkeypatch.setitem(sys.modules, "can", types.SimpleNamespace())
+    with bus.BUS_LOCK:
+        with pytest.raises(bus.BusBusy):
+            bus.discover(Settings(backend="libopenblt", can_device="peak_pcanusb"), load_boards())

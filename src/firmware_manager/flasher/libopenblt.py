@@ -88,10 +88,9 @@ def load_library(settings: Settings) -> ctypes.CDLL:
     try:
         return _bind(ctypes.CDLL(name))
     except OSError as exc:
-        raise FlashError(
-            f"Could not load {name}. Looked in: {', '.join(tried) or '(no folders)'} and the "
-            "system path. Set the OpenBLT folder in Settings."
-        ) from exc
+        hint = ("Reinstall the app." if getattr(sys, "frozen", False)
+                else "Run tools/fetch_openblt.py in the source folder.")
+        raise FlashError(f"{name} is missing ({exc}). {hint}") from exc
 
 
 def _bind(lib: ctypes.CDLL) -> ctypes.CDLL:

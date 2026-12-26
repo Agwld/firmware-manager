@@ -625,8 +625,8 @@ class PackageEditor(Sheet):
             for value, label in locals_:   # builds made on a laptop, kept by their exact file
                 c.addItem(label, value)
             for r in releases.get(b.id) or []:
-                if not getattr(r, "usable", True):
-                    continue
+                if not getattr(r, "usable", True) or not r.pick_asset(b.asset):
+                    continue   # nothing to program: a failed build, or a release with no file
                 c.addItem(f"{r.tag}  ·  {_first_line_of(r)}" if r.kind == "build" else r.tag, r.tag)
             if want not in ("", IGNORE) and c.findData(want) < 0:
                 c.addItem(want, want)   # a build we haven't loaded (offline) stays selectable

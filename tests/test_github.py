@@ -63,3 +63,11 @@ def test_list_commits_lists_each_branch_for_repos_github_does_not_build(monkeypa
     assert [(r.tag, r.branch, r.message) for r in out] == [
         ("c" * 7, "feature/x", "Three"), ("b" * 7, "main", "Two"), ("a" * 7, "main", "One")]
     assert all(r.checks == NOT_BUILT and not r.taggable and not r.assets for r in out)
+
+
+def test_zip_builds_prefer_the_srec_over_the_elf(tmp_path):
+    z = tmp_path / "VCU.zip"
+    with zipfile.ZipFile(z, "w") as f:
+        f.writestr("VCU.elf", b"\x7fELF")
+        f.writestr("VCU.srec", "S0030000FC\n")
+    assert extract_srec(z).name.endswith("VCU.srec")

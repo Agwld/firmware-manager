@@ -50,6 +50,9 @@ class ReleasesJob(QRunnable):
             self.signals.failed.emit(self.board.id, msg)
 
 
+WRITE_PHASES = {"Erasing", "Programming", "Verifying"}
+
+
 class FlashSignals(QObject):
     log = Signal(str)
     progress = Signal(str, int)
@@ -72,12 +75,15 @@ class FlashRun(QRunnable):
         self._cancel = threading.Event()
         self.not_connected = False  # the board never answered (unpowered / unplugged)
         self.untouched = False      # refused before connecting (e.g. a build over the bootloader)
+        self.wrote = False          # erasing or writing started: the board's firmware changed
 
     # Reporter protocol ------------------------------------------------------
     def log(self, text: str) -> None:
         self.signals.log.emit(text)
 
     def progress(self, phase: str, percent: int) -> None:
+        if phase in WRITE_PHASES:
+            self.wrote = True
         self.signals.progress.emit(phase, max(0, min(100, percent)))
 
     def cancelled(self) -> bool:
@@ -134,7 +140,14 @@ class FlashRun(QRunnable):
                 self.untouched = True
                 raise FlashError(clash)
             flasher = make_flasher(self.settings)
-            flasher.flash(FlashJob(self.board, fw, self.settings), self)
+            from ..bus import BUS_LOCK
+            if not BUS_LOCK.acquire(timeout=5):   # a bus check holds the adapter for well under a second
+                self.untouched = True
+                raise FlashError("The CAN adapter is busy. Try again.")
+            try:
+                flasher.flash(FlashJob(self.board, fw, self.settings), self)
+            finally:
+                BUS_LOCK.release()
         except NotConnected as exc:
             self.not_connected = True
             self._finish(False, str(exc), tag, asset_name, sha, started)
@@ -150,7 +163,9 @@ class FlashRun(QRunnable):
             self._finish(True, f"{self.board.name} is now running {what}", tag, asset_name, sha, started)
 
     def _finish(self, ok, msg, tag, asset, sha, started) -> None:
-        if not (self.not_connected or self.untouched):  # nothing was written: nothing to record
+        # Only record what changed the board. A failed download, a file the bootloader refused,
+        # or a cancel before erasing leaves it as it was, and a "failed" record would say otherwise.
+        if ok or (self.wrote and not (self.not_connected or self.untouched)):
             try:
                 self.history.record(self.board.id, tag, asset, sha, self.settings.transport,
                                     self.settings.backend, ok, msg, started,

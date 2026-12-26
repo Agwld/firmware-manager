@@ -454,7 +454,8 @@ def extract_srec(zip_path: Path) -> Path:
         names = [n for n in z.namelist() if n.lower().endswith((".srec", ".s19", ".s37", ".hex", ".elf"))]
         if not names:
             raise GitHubError(f"{zip_path.name} has no firmware file inside")
-        name = sorted(names, key=len)[0]
+        kinds = (".srec", ".s19", ".s37", ".hex", ".elf")   # what the bootloader takes first
+        name = min(names, key=lambda n: (kinds.index(Path(n).suffix.lower()), len(n)))
         out = zip_path.with_name(zip_path.stem + "__" + _safe(Path(name).name))
         out.write_bytes(z.read(name))
         return out

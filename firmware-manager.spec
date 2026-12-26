@@ -11,10 +11,14 @@ openocd = root / "vendor" / "openocd"   # tools/fetch_openocd.py: ST-Link progra
 if openocd.is_dir():
     datas.append((str(openocd), "openocd"))
 
+from PyInstaller.utils.hooks import collect_submodules
+
 a = Analysis(
     [str(root / "tools" / "launcher.py")],
     pathex=[str(root / "src")],
     datas=datas,
+    # python-can loads its adapter drivers by name at run time, so PyInstaller can't see them
+    hiddenimports=collect_submodules("can.interfaces"),
     excludes=["tkinter", "PySide6.QtWebEngineCore", "PySide6.Qt3DCore", "PySide6.QtMultimedia"],
 )
 pyz = PYZ(a.pure)

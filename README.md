@@ -155,7 +155,9 @@ Without a state repo the app works the same, but only for that PC.
 ```bash
 pip install -e ".[dev]"
 python tools/fetch_openblt.py      # downloads libopenblt.dll into vendor/openblt
-python -m firmware_manager          # add --simulate to try it without hardware
+python tools/fetch_openocd.py      # downloads OpenOCD (ST-Link) into vendor/openocd
+python -m firmware_manager          # add --simulate to try it without hardware (one run only)
+python -m firmware_manager --check  # says whether LibOpenBLT, OpenOCD and the PEAK driver load
 ```
 
 User data (settings, local history cache, downloaded firmware, board pictures) lives in
@@ -165,6 +167,7 @@ User data (settings, local history cache, downloaded firmware, board pictures) l
 
 ```bash
 python tools/fetch_openblt.py
+python tools/fetch_openocd.py
 python -m PyInstaller firmware-manager.spec
 ```
 

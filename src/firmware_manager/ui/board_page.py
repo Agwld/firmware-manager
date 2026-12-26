@@ -575,7 +575,12 @@ class BoardPage(QWidget):
         r = self._selected_release()
         b = self.board
         cur = self.state.current(b.id) if b else None
-        self.flash_btn.setEnabled(not busy and bool(r and b and r.pick_asset(b.asset)))
+        has_file = bool(r and b and r.pick_asset(b.asset))
+        self.flash_btn.setEnabled(not busy and has_file)
+        if r and not has_file:
+            self.flash_btn.setToolTip(CHECKS_TIP.get(r.checks) or f"{r.tag} has no firmware file attached on GitHub.")
+        else:
+            self.flash_btn.setToolTip("")
         if r and cur and cur.tag == r.tag:
             self.flash_btn.setText(f"Reprogram {r.tag}")
         elif r:
@@ -638,7 +643,8 @@ class BoardPage(QWidget):
         cur = self.state.current(b.id)
         notes = []   # amber notes: worth a second look, not errors
         if release and self._older_than_board(release):
-            notes.append(f"Older than the build on the board ({cur.tag}).")
+            on_board = self.state.version_on_car(b.id) or (cur.tag if cur else "")
+            notes.append(f"Older than the build on the board ({on_board}).")
         if release and release.checks == CHECKS_FAILED:
             notes.append("Checks failed on GitHub.")
         elif release and release.checks == CHECKS_RUNNING:

@@ -16,10 +16,15 @@ Raw CAN access goes through python-can, which supports the same adapters as LibO
 from __future__ import annotations
 
 import os
+import threading
 import time
 from dataclasses import dataclass
 
 from .config import Board, Settings
+
+# One user of the CAN adapter at a time: most drivers (PCAN included) refuse a second open of a
+# channel, so a bus check and programming must never overlap.
+BUS_LOCK = threading.Lock()
 
 TRIGGER_ID = 0x7E4
 DISCOVER = 0x01
@@ -115,6 +120,19 @@ def discover(settings: Settings, boards: list[Board], timeout: float = 0.3) -> d
     import can
 
     iface, chan = ADAPTERS[settings.can_device]
+    if not BUS_LOCK.acquire(blocking=False):
+        raise BusBusy("Programming")
+    try:
+        return _discover(can, iface, chan, settings, by_rx, timeout)
+    finally:
+        BUS_LOCK.release()
+
+
+class BusBusy(RuntimeError):
+    """The adapter is in use by programming: skip this check."""
+
+
+def _discover(can, iface, chan, settings, by_rx, timeout) -> dict[str, Reported]:
     try:
         bus = can.Bus(interface=iface, channel=chan(settings.can_channel), bitrate=settings.can_bitrate)
     except Exception as exc:

@@ -83,3 +83,20 @@ def test_settings_roundtrip():
     s.save()
     t = Settings.load()
     assert t.can_device == "kvaser_canlib" and t.can_bitrate == 1_000_000 and t.state_repo == "o/r"
+
+
+def test_settings_never_keep_the_simulator_and_seal_the_token_on_windows(tmp_path, monkeypatch):
+    import json
+    import sys
+
+    from firmware_manager.config import Settings
+
+    monkeypatch.setenv("SUFST_FM_HOME", str(tmp_path))
+    s = Settings(backend="simulated", github_token="gho_secret")
+    s.save()
+    raw = json.loads((tmp_path / "settings.json").read_text())
+    assert raw["backend"] == "libopenblt"   # --simulate is for one run
+    loaded = Settings.load()
+    assert loaded.backend == "libopenblt" and loaded.github_token == "gho_secret"
+    if sys.platform == "win32":
+        assert raw["github_token"] == "" and "gho_secret" not in json.dumps(raw)
