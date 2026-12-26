@@ -38,7 +38,7 @@ def test_status_states(tmp_path):
     assert compute_status(None, None, rels).state == State.NEVER_FLASHED
     h.record("vcu", "v1.1.0", "", "", "can", "x", True)
     cur = h.current("vcu")
-    assert compute_status(cur, cur, rels).state == State.UPDATE_AVAILABLE
+    assert compute_status(cur, cur, rels).state == State.UP_TO_DATE   # older, but no target to judge by
     assert compute_status(cur, cur, None).state == State.UNKNOWN
     h.record("vcu", "v1.2.0", "", "", "can", "x", True)
     cur = h.current("vcu")
@@ -60,3 +60,9 @@ def test_prerelease_newer_than_latest_counts_as_up_to_date():
     now = datetime.now(timezone.utc)
     cur = FlashRecord("u", "vcu", "v2.0-rc1", "", "", "", "", True, "", now, now, "", "")
     assert compute_status(cur, cur, rels).state == State.UP_TO_DATE
+
+
+def test_simulator_runs_are_never_uploaded(tmp_path):
+    h = History(tmp_path / "h.db")
+    h.record("vcu", "v1.0.0", "VCU.srec", "aa", "can", "simulated", True)
+    assert h.current("vcu").tag == "v1.0.0" and h.unsynced() == []

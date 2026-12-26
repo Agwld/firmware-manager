@@ -1,4 +1,4 @@
-"""Flash through LibOpenBLT, the host library BootCommander itself is built on.
+"""Flash through LibOpenBLT, OpenBLT's host library (the one BootCommander is built on).
 
 A small ctypes wrapper is used instead of Feaser's python package, because that package
 only looks for the shared library in the current working directory.
@@ -17,7 +17,7 @@ import time
 from pathlib import Path
 
 from ..config import Settings
-from .base import FlashCancelled, FlashError, FlashJob, Reporter, openblt_search_dirs
+from .base import FlashCancelled, FlashError, FlashJob, NotConnected, Reporter, openblt_search_dirs
 
 BLT_RESULT_OK = 0
 BLT_RESULT_ERROR_SESSION_INFO_TABLE_NOT_SUPPORTED = 33
@@ -88,10 +88,9 @@ def load_library(settings: Settings) -> ctypes.CDLL:
     try:
         return _bind(ctypes.CDLL(name))
     except OSError as exc:
-        raise FlashError(
-            f"Could not load {name}. Looked in: {', '.join(tried) or '(no folders)'} and the "
-            "system path. Set the OpenBLT folder in Settings."
-        ) from exc
+        hint = ("Reinstall the app." if getattr(sys, "frozen", False)
+                else "Run tools/fetch_openblt.py in the source folder.")
+        raise FlashError(f"{name} is missing ({exc}). {hint}") from exc
 
 
 def _bind(lib: ctypes.CDLL) -> ctypes.CDLL:
@@ -247,7 +246,8 @@ class LibOpenBltFlasher:
                 report.log("Connected to bootloader")
                 return
             self.lib.BltUtilTimeDelayMs(20)
-        raise FlashError(f"Bootloader did not respond within {self.connect_window_s:.0f} s")
+        raise NotConnected(f"No response within {self.connect_window_s:g} s. "
+                           "Check power and the connection.")
 
     def _erase(self, segments, total, report: Reporter) -> None:
         done = 0

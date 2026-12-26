@@ -1,13 +1,13 @@
-"""Share boards, suites and flash history between every PC through a GitHub repo.
+"""Share boards, packages and flash history between every PC through a GitHub repo.
 
 Layout of the state repo (a dedicated private repo, e.g. Agwld/sufst-car-state):
 
     boards.yaml                              board list (same format as the built-in file)
-    suites.json                              firmware suites and which one is active
+    packages.json                            firmware packages and which one is active
     flashes/2026/12/<uid>__<board>.json      one file per flash attempt, never edited
 
 Flash records are new files, so two people flashing at the same time can never conflict.
-boards.yaml and suites.json are written with the blob sha we last saw; if someone else
+boards.yaml and packages.json are written with the blob sha we last saw; if someone else
 changed them in the meantime GitHub refuses the write and we pull their version first.
 
 Everything goes through the REST contents/trees API, so no git install is needed.
@@ -28,7 +28,11 @@ from .github import API
 from .history import FlashRecord, History
 
 BOARDS_PATH = "boards.yaml"
-SUITES_PATH = "suites.json"
+PACKAGES_PATH = "packages.json"
+OLD_PACKAGES_PATH = "suites.json"   # its name before packages were renamed from "suites"
+LIBRARIES_PATH = "libraries.json"
+BOOTLOADERS_PATH = "bootloaders.json"
+TEAM_PATH = "team.json"
 FLASH_DIR = "flashes"
 
 
@@ -45,7 +49,10 @@ class SyncResult:
     imported: int = 0
     uploaded: int = 0
     boards_text: str | None = None   # new remote boards.yaml, if it changed
-    suites_text: str | None = None   # new remote suites.json, if it changed
+    packages_text: str | None = None   # new remote packages.json, if it changed
+    libraries_text: str | None = None  # new remote libraries.json, if it changed
+    bootloaders_text: str | None = None  # new remote bootloaders.json, if it changed
+    team_text: str | None = None  # new remote team.json, if it changed
     errors: list[str] = field(default_factory=list)
     missing: list[str] = field(default_factory=list)  # shared files not in the repo yet
 
@@ -87,16 +94,55 @@ class StateRepo:
 
     # ------------------------------------------------------------------ low level
     def _url(self, path: str) -> str:
-        return f"{API}/repos/{self.repo}/{path}"
+        # no trailing slash for the repo itself: GitHub answers ".../repos/o/r/" with 404
+        return f"{API}/repos/{self.repo}" + (f"/{path}" if path else "")
+
+    def _who(self) -> tuple[str, str]:
+        """(login, OAuth scopes header) of the token, for saying what access is missing."""
+        if "Authorization" not in self.s.headers:
+            return "", ""
+        try:
+            r = self.s.get(f"{API}/user", timeout=self.timeout)
+        except requests.RequestException:
+            return "", ""
+        login = r.json().get("login", "") if r.ok else ""
+        return login, r.headers.get("X-OAuth-Scopes", "") if r.ok else ""
+
+    def _access_error(self, what: str, status: int) -> SyncError:
+        """Which account is signed in and what it lacks. A private repo the account can't see
+        answers 404, the same as one that doesn't exist."""
+        if "Authorization" not in self.s.headers:
+            return SyncError(f"{what}: not signed in to GitHub. {self.repo} is private.")
+        login, scopes = self._who()
+        if not login:
+            return SyncError(f"{what}: GitHub rejected the sign-in (expired or revoked). Sign out in "
+                             "Settings and sign in again.")
+        granted = {s.strip() for s in scopes.split(",") if s.strip()}
+        if scopes and "repo" not in granted:   # a classic/OAuth token without private repo access
+            return SyncError(f"{what}: signed in as {login}, but the sign-in has no private repo access "
+                             f"(scopes: {scopes}). Sign out in Settings and sign in again.")
+        try:
+            repo = self.s.get(self._url(""), timeout=self.timeout)
+        except requests.RequestException:
+            repo = None
+        if repo is not None and repo.status_code == 404:
+            return SyncError(f"{what}: signed in as {login}, who can't see {self.repo}. The repo owner "
+                             f"must add {login} as a collaborator (Settings > Collaborators), then "
+                             f"{login} accepts the invite.")
+        if repo is not None and repo.ok and (repo.json().get("permissions") or {}).get("push"):
+            return SyncError(f"{what}: GitHub returned {status} for {self.repo} ({login} has write access).")
+        return SyncError(f"{what}: signed in as {login}, who can read {self.repo} but not write to it. "
+                         f"The repo owner must give {login} write access.")
 
     def _check(self, resp: requests.Response, what: str) -> None:
-        if resp.status_code in (401, 403):
-            raise SyncError(f"{what}: GitHub refused access ({resp.status_code}). Check the token "
-                            "in Settings has read/write access to the state repo.")
+        if resp.status_code == 401:
+            raise self._access_error(what, 401)
+        if resp.status_code == 403 and "rate limit" not in resp.text.lower():
+            raise self._access_error(what, 403)
         if resp.status_code == 404:
-            raise SyncError(f"{what}: {self.repo} not found or the token can't see it.")
+            raise self._access_error(what, 404)
         if resp.status_code in (409, 422) and "sha" in resp.text:
-            raise ConflictError(f"{what}: changed by someone else")
+            raise ConflictError(f"{what}: changed on another PC")
         if not resp.ok:
             raise SyncError(f"{what}: GitHub returned {resp.status_code}: {resp.text[:200]}")
 
@@ -152,8 +198,15 @@ class StateRepo:
             except (ValueError, KeyError) as exc:
                 res.errors.append(f"Skipped bad record {path}: {exc}")
 
-        for key, path in (("boards", BOARDS_PATH), ("suites", SUITES_PATH)):
+        for key, path in (("boards", BOARDS_PATH), ("packages", PACKAGES_PATH), ("libraries", LIBRARIES_PATH),
+                          ("bootloaders", BOOTLOADERS_PATH), ("team", TEAM_PATH)):
             sha = tree.get(path)
+            if sha is None and key == "packages" and OLD_PACKAGES_PATH in tree:
+                # written before the rename: read it; it is then saved as packages.json
+                res.missing.append(path)
+                self.shas.set(self.repo, key, None)
+                res.packages_text = self.blob(tree[OLD_PACKAGES_PATH]).decode("utf-8")
+                continue
             if sha is None:
                 res.missing.append(path)
                 self.shas.set(self.repo, key, None)
@@ -175,8 +228,27 @@ class StateRepo:
             res.uploaded += 1
         return res
 
+    def save_binary(self, image_hash: str, path) -> str:
+        """Store a firmware file under binaries/<image hash><suffix> (once)."""
+        target = f"binaries/{image_hash}{Path(path).suffix.lower()}"
+        if target not in self.tree():
+            self.put(target, Path(path).read_bytes(), f"Keep firmware file {Path(path).name}", None)
+        return target
+
+    def fetch_binary(self, image_hash: str, dest_dir) -> Path:
+        """Download binaries/<image hash>.* (kept by save_binary) into dest_dir."""
+        tree = self.tree()
+        path = next((p for p in tree if p.startswith(f"binaries/{image_hash}")), None)
+        if path is None:
+            raise SyncError(f"The firmware file {image_hash[:12]} isn't in the shared repo")
+        out = Path(dest_dir) / Path(path).name
+        if not out.exists():
+            out.parent.mkdir(parents=True, exist_ok=True)
+            out.write_bytes(self.blob(tree[path]))
+        return out
+
     def push_file(self, key: str, path: str, text: str, message: str) -> None:
-        """Write boards.yaml / suites.json. Raises ConflictError if changed remotely."""
+        """Write boards.yaml / packages.json. Raises ConflictError if changed remotely."""
         sha = self.shas.get(self.repo, key)
         if sha is None:
             # First write from this PC: the file may already exist remotely.

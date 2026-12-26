@@ -17,7 +17,7 @@
 #   can.rx_id     RESP id, board -> PC (OpenBLT BOOT_COM_CAN_TX_MSG_ID)
 #   can.extended  true for 29-bit ids
 #   connect_mode  XCP CONNECT mode byte (0 unless the bootloader expects otherwise)
-#   links         ways this board can be flashed: can, usb, rs232, net
+#   links         ways this board can be flashed: can, usb, rs232, net (ST-Link always works)
 #
 # Each board MUST have its own CMD/RESP pair, otherwise two bootloaders on the same bus
 # would both answer. CAN-S has a pool of 13 slots that boards claim: slot n uses

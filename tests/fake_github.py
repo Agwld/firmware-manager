@@ -27,6 +27,8 @@ class FakeGitHub:
         self.files: dict[str, bytes] = {}
         self.commits: list[str] = []
         self.offline = False
+        self.login, self.scopes = "ann", "repo"   # who the token belongs to, and what it may do
+        self.visible, self.push = True, True      # whether that account can see / write the repo
 
     def sha(self, data: bytes) -> str:
         return hashlib.sha1(b"blob %d\0" % len(data) + data).hexdigest()
@@ -40,22 +42,30 @@ class FakeSession:
         self.gh = gh
         self.headers: dict = {}
 
-    def _path(self, url: str) -> str:
-        prefix = f"https://api.github.com/repos/{self.gh.repo}/"
-        assert url.startswith(prefix), url
-        return url[len(prefix):]
+    def _path(self, url: str) -> str | None:
+        base = f"https://api.github.com/repos/{self.gh.repo}"
+        if url == base:
+            return ""
+        assert url.startswith(base + "/"), url
+        return url[len(base) + 1:] or None   # like GitHub: ".../repos/o/r/" is not the repo
 
     def get(self, url, timeout=None, **kw):
         if self.gh.offline:
             raise ConnectionError("offline")
+        if url == "https://api.github.com/user":
+            r = FakeResp(200, {"login": self.gh.login})
+            r.headers = {"X-OAuth-Scopes": self.gh.scopes}
+            return r
         p = self._path(url)
+        if p is None or not self.gh.visible or "repo" not in self.gh.scopes.split(", "):
+            return FakeResp(404, {"message": "Not Found"})
         if p.startswith("git/trees/"):
             if not self.gh.files:
                 return FakeResp(409, {"message": "Git Repository is empty."})
             tree = [{"path": k, "type": "blob", "sha": self.gh.sha(v)} for k, v in self.gh.files.items()]
             return FakeResp(200, {"tree": tree})
         if p == "":
-            return FakeResp(200, {"full_name": self.gh.repo})
+            return FakeResp(200, {"full_name": self.gh.repo, "permissions": {"push": self.gh.push}})
         m = re.match(r"git/blobs/(\w+)", p)
         if m:
             for v in self.gh.files.values():
@@ -67,6 +77,10 @@ class FakeSession:
     def put(self, url, json=None, timeout=None):
         if self.gh.offline:
             raise ConnectionError("offline")
+        if not self.gh.visible or "repo" not in self.gh.scopes.split(", "):
+            return FakeResp(404, {"message": "Not Found"})
+        if not self.gh.push:
+            return FakeResp(403, {"message": "Resource not accessible by integration"})
         path = self._path(url)[len("contents/"):]
         existing = self.gh.files.get(path)
         sha = json.get("sha")

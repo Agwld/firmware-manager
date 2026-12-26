@@ -1,0 +1,266 @@
+"""Tools and libraries: shared repos that aren't boards, and which boards use them."""
+
+from __future__ import annotations
+
+from types import SimpleNamespace
+
+from PySide6.QtCore import QUrl, Qt, Signal
+from PySide6.QtGui import QDesktopServices
+from PySide6.QtWidgets import (
+    QFrame, QHBoxLayout, QLabel, QLineEdit, QPushButton, QScrollArea, QVBoxLayout, QWidget,
+)
+
+from ..libraries import Library
+from . import theme
+from .sheet import Section, Sheet, ask, notify
+from .state import AppState
+
+
+def _link(text: str, slot) -> QPushButton:
+    b = QPushButton(text)
+    b.setObjectName("link")
+    b.setCursor(Qt.PointingHandCursor)
+    b.clicked.connect(slot)
+    return b
+
+
+def _day(iso: str) -> str:
+    """'2026-12-17T10:00:00Z' -> '17 Dec'."""
+    from datetime import datetime
+    try:
+        from .home import day
+        return day(datetime.fromisoformat(iso.replace("Z", "+00:00")))
+    except ValueError:
+        return iso
+
+
+class LibraryRow(QFrame):
+    """One library: name, latest commit, which boards use it, actions."""
+
+    def __init__(self, page: "LibrariesPage", lib: Library):
+        super().__init__()
+        self.setObjectName("panel")
+        st, P = page.state, theme.P
+        info = st.library_info.get(lib.id)
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(24, 18, 24, 18)
+        lay.setSpacing(24)
+
+        left = QVBoxLayout()
+        left.setSpacing(4)
+        name = QLabel(lib.name)
+        name.setObjectName("big")
+        left.addWidget(name)
+        sub = QLabel("  ·  ".join(x for x in (lib.description, lib.repo) if x))
+        sub.setObjectName("muted")
+        left.addWidget(sub)
+        if info and info.latest_commit:
+            latest = QLabel(f"<span style='color:{P.fg}; font-weight:600'>{info.latest_commit[:7]}</span>"
+                            f"<span style='color:{P.muted}'>&nbsp;&nbsp;{info.latest_message} · {_day(info.latest_date)}</span>")
+            left.addWidget(latest)
+        self._board_rows(st, lib, info, left)
+        lay.addLayout(left, 1)
+
+        right = QHBoxLayout()
+        right.setSpacing(6)
+        right.addWidget(_link("Open code", lambda: page.open_code(lib)))
+        right.addWidget(_link("GitHub", lambda: QDesktopServices.openUrl(QUrl(f"https://github.com/{lib.repo}"))))
+        if st.can("admin"):
+            right.addWidget(_link("Edit", lambda: page.edit(lib)))
+        lay.addLayout(right)
+        lay.setAlignment(right, Qt.AlignTop)
+
+    def _board_rows(self, st, lib, info, left) -> None:
+        """One row per board that uses the library, each with one status, then any problems."""
+        P = theme.P
+        left.addSpacing(8)
+        if info is None:
+            wait = QLabel("Checking which boards use it…")
+            wait.setObjectName("muted")
+            left.addWidget(wait)
+            return
+        if not info.used_by:
+            none = QLabel("Not used by any board")
+            none.setObjectName("muted")
+            left.addWidget(none)
+
+        def row(name: str, detail: str, chip: str, key: str, action=None):
+            w = QWidget()
+            h = QHBoxLayout(w)
+            h.setContentsMargins(0, 7, 0, 7)
+            h.setSpacing(14)
+            n = QLabel(name)
+            n.setFixedWidth(150)
+            n.setStyleSheet(f"color:{P.fg}; font-weight:600;")
+            h.addWidget(n)
+            d = QLabel(detail)
+            d.setStyleSheet(f"color:{P.muted};")
+            h.addWidget(d, 1)
+            if action:
+                h.addWidget(action)
+            c = QLabel(theme.chip_html(chip, key) if key != "plain" else chip)
+            c.setTextFormat(Qt.RichText)
+            if key == "plain":
+                c.setStyleSheet(f"color:{P.muted};")
+            h.addWidget(c)
+            w.setStyleSheet(f"QWidget#r{{border-top:1px solid {P.line};}}")
+            w.setObjectName("r")
+            left.addWidget(w)
+
+        for u in info.used_by:
+            b = st.board(u.board_id)
+            detail = "  ·  ".join(x for x in (u.where, u.pinned[:7]) if x)
+            name = b.name if b else u.board_id
+            if u.ahead and u.behind:
+                row(name, detail + f"  ·  {u.ahead} unmerged", f"{u.behind} behind", "failed")
+            elif u.ahead:
+                row(name, detail, f"{u.ahead} unmerged", "local")
+            elif u.behind:
+                row(name, detail, f"{u.behind} behind", "failed")
+            else:
+                row(name, detail, "Up to date", "plain")
+        for m in info.mismatches:
+            show = _link("Show", lambda _=False, m=m: MismatchSheet(st, lib, m, self).exec())
+            row(f"{self._names(st, m.boards[0])} ↔ {self._names(st, m.boards[1])}", "CAN definitions",
+                f"{len(m.messages)} message{'s differ' if len(m.messages) != 1 else ' differs'}", "local", show)
+        if info.stale_generated:
+            row("Generated code", "default branch", "Older than DBC", "local")
+
+    @staticmethod
+    def _names(st: AppState, ids) -> str:
+        names = [(st.board(i).name if st.board(i) else i) for i in ids]
+        return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+
+
+class LibrariesPage(QWidget):
+    back = Signal()
+
+    def __init__(self, state: AppState):
+        super().__init__()
+        self.state = state
+        from .pagekit import PageFrame, button
+        frame = PageFrame(self, "Tools and libraries", "Shared code the boards pull in as git submodules, "
+                                                       "and where each board's copy stands.")
+        frame.actions.addWidget(_link("Refresh", state.refresh_libraries))
+        self.add_link = button("Add", self.add, primary=True)
+        frame.actions.addWidget(self.add_link)
+        self.list = frame.scroll_list(12)
+        self.host = frame.host
+        state.libraries_changed.connect(self.refresh)
+        state.team_changed.connect(self.refresh)
+        self.refresh()
+
+    def refresh(self) -> None:
+        from .pagekit import clear
+        clear(self.list)
+        self.add_link.setVisible(self.state.can("admin"))
+        for lib in sorted(self.state.libraries.libraries, key=lambda x: x.name.lower()):
+            self.list.addWidget(LibraryRow(self, lib))
+        if not self.state.libraries.libraries:
+            empty = QLabel("No tools or libraries.")
+            empty.setObjectName("muted")
+            self.list.addWidget(empty)
+        unlisted = self.state.library_unlisted
+        if unlisted:
+            box = QFrame()
+            box.setObjectName("panel")
+            bl = QVBoxLayout(box)
+            bl.setContentsMargins(24, 16, 24, 16)
+            bl.setSpacing(8)
+            head = QLabel("Also used by boards")
+            head.setObjectName("panelTitle")
+            bl.addWidget(head)
+            for repo, ids in sorted(unlisted.items()):
+                row = QHBoxLayout()
+                lbl = QLabel(f"{repo}<span style='color:{theme.P.muted}'>&nbsp;&nbsp;·&nbsp;&nbsp;"
+                             f"{LibraryRow._names(self.state, ids)}</span>")
+                row.addWidget(lbl, 1)
+                if self.state.can("admin"):
+                    row.addWidget(_link("Add", lambda _=False, r=repo: self._add_repo(r)))
+                bl.addLayout(row)
+            self.list.addWidget(box)
+        self.list.addStretch()
+
+    def _add_repo(self, repo: str) -> None:
+        name = repo.split("/")[-1]
+        self.state.libraries.upsert(Library(id="", name=name, repo=repo))
+        self.state.library_unlisted.pop(repo, None)
+        self.state.libraries_edited(f"Add {name}")
+
+    def open_code(self, lib: Library) -> None:
+        from .devenv_sheet import open_dev_environment
+
+        open_dev_environment(SimpleNamespace(id=f"lib:{lib.id}", name=lib.name, repo=lib.repo),
+                             self.state.settings, self)
+
+    def add(self) -> None:
+        self._edit(Library(id="", name="", repo=""), new=True)
+
+    def edit(self, lib: Library) -> None:
+        self._edit(Library(**lib.__dict__), new=False)
+
+    def _edit(self, lib: Library, new: bool) -> None:
+        dlg = LibraryDialog(lib, new, self)
+        if not dlg.exec():
+            return
+        if dlg.deleted:
+            self.state.libraries.delete(lib.id)
+            self.state.libraries_edited(f"Remove {lib.name}")
+        else:
+            self.state.libraries.upsert(dlg.lib)
+            self.state.libraries_edited(f"{'Add' if new else 'Update'} {dlg.lib.name}")
+
+
+class MismatchSheet(Sheet):
+    """The messages two groups of boards would encode or decode differently."""
+
+    def __init__(self, st: AppState, lib: Library, m, parent=None):
+        super().__init__(f"{lib.name}: {LibraryRow._names(st, m.boards[0])} and "
+                         f"{LibraryRow._names(st, m.boards[1])}", parent=parent, width=620)
+        box = Section()
+        text = QLabel("<br>".join(m.messages))
+        text.setWordWrap(True)
+        text.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        area = QScrollArea()
+        area.setWidgetResizable(True)
+        area.setFrameShape(QFrame.NoFrame)
+        area.setWidget(text)
+        area.setMaximumHeight(360)
+        area.setStyleSheet("QScrollArea, QScrollArea > QWidget > QWidget { background: transparent; }")
+        box.outer.addWidget(area)
+        self.add(box)
+        self.button("Close", self.accept, primary=True)
+
+
+class LibraryDialog(Sheet):
+    def __init__(self, lib: Library, new: bool, parent=None):
+        super().__init__("Add tool or library" if new else f"Edit {lib.name}", parent=parent, width=520)
+        self.lib, self.deleted = lib, False
+        box = Section()
+        self.name = box.row("name", "Name", QLineEdit(lib.name))
+        self.name.setPlaceholderText("e.g. rtcan")
+        self.desc = box.row("desc", "Description", QLineEdit(lib.description))
+        self.desc.setPlaceholderText("One line")
+        self.repo = box.row("repo", "GitHub repo", QLineEdit(lib.repo))
+        self.repo.setPlaceholderText("owner/name or a link to the repo")
+        self.add(box)
+        if not new:
+            self.button("Remove", self._remove, danger=True, left=True)
+        self.button("Cancel", self.reject)
+        self.button("Add" if new else "Save", self._save, primary=True)
+
+    def _remove(self) -> None:
+        if ask(self, f"Remove {self.lib.name}?", "Removed from every PC. The repo is unchanged.",
+               "Remove", danger=True):
+            self.deleted = True
+            self.accept()
+
+    def _save(self) -> None:
+        from .dialogs import _repo_from_text
+
+        name, repo = self.name.text().strip(), _repo_from_text(self.repo.text())
+        if not name or "/" not in repo:
+            notify(self, "Missing details", "Name and GitHub repo (owner/name) required.")
+            return
+        self.lib.name, self.lib.repo, self.lib.description = name, repo, self.desc.text().strip()
+        self.accept()

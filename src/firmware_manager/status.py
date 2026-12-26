@@ -13,7 +13,6 @@ class State(Enum):
     UNKNOWN = "unknown"          # releases not loaded (offline, error)
     NEVER_FLASHED = "never"      # no record from this tool yet
     UP_TO_DATE = "ok"
-    UPDATE_AVAILABLE = "update"
     LOCAL_BUILD = "local"        # last flash was a file, not a release
     LAST_FLASH_FAILED = "failed"  # last attempt failed, board may be in bootloader
 
@@ -21,17 +20,15 @@ class State(Enum):
 LABELS = {
     State.UNKNOWN: "Unknown",
     State.NEVER_FLASHED: "No record",
-    State.UP_TO_DATE: "Up to date",
-    State.UPDATE_AVAILABLE: "Update available",
+    State.UP_TO_DATE: "Known build",
     State.LOCAL_BUILD: "Local build",
-    State.LAST_FLASH_FAILED: "Last flash failed",
+    State.LAST_FLASH_FAILED: "Last programming failed",
 }
 
 COLORS = {
     State.UNKNOWN: "#6d6d6e",
     State.NEVER_FLASHED: "#6d6d6e",
     State.UP_TO_DATE: "#46d369",
-    State.UPDATE_AVAILABLE: "#f5a623",
     State.LOCAL_BUILD: "#a78bfa",
     State.LAST_FLASH_FAILED: "#e50914",
 }
@@ -54,6 +51,7 @@ class BoardStatus:
 
 def latest_release(releases: list[Release] | None) -> Release | None:
     """Newest full release, or the newest prerelease if there are only prereleases."""
+    releases = [r for r in releases or [] if getattr(r, "kind", "release") == "release"]  # builds are never "latest"
     if not releases:
         return None
     full = [r for r in releases if not r.prerelease]
@@ -74,10 +72,5 @@ def compute_status(current: FlashRecord | None, last_attempt: FlashRecord | None
         return BoardStatus(State.LOCAL_BUILD, cur_tag, latest_tag)
     if releases is None:
         return BoardStatus(State.UNKNOWN, cur_tag, None)
-    if latest_tag is None or cur_tag == latest_tag:
-        return BoardStatus(State.UP_TO_DATE, cur_tag, latest_tag)
-    # Flashed something newer than "latest" (e.g. a prerelease)? Still fine.
-    tags = [r.tag for r in releases]
-    if cur_tag in tags and latest_tag in tags and tags.index(cur_tag) < tags.index(latest_tag):
-        return BoardStatus(State.UP_TO_DATE, cur_tag, latest_tag)
-    return BoardStatus(State.UPDATE_AVAILABLE, cur_tag, latest_tag)
+    # a known build or release: nothing is judged against a target (packages are save points)
+    return BoardStatus(State.UP_TO_DATE, cur_tag, latest_tag)

@@ -6,21 +6,27 @@ from __future__ import annotations
 import zlib
 from datetime import datetime, timezone
 
-from PySide6.QtCore import QByteArray, QEasingCurve, QPropertyAnimation, QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QPainter, QPainterPath, QPen, QPixmap
+from PySide6.QtCore import QPointF, QByteArray, QEasingCurve, QPropertyAnimation, QRectF, Qt, QVariantAnimation, Signal
+from PySide6.QtGui import QImage, QLinearGradient, QRadialGradient, QColor, QFont, QPainter, QPainterPath, QPen, QPixmap
 from PySide6.QtSvg import QSvgRenderer
 from PySide6.QtWidgets import (
-    QFrame, QGraphicsDropShadowEffect, QGridLayout, QHBoxLayout, QLabel, QMenu, QPushButton,
+    QFrame, QGridLayout, QHBoxLayout, QLabel, QMenu, QPushButton,
     QScrollArea, QSizePolicy, QVBoxLayout, QWidget,
 )
 
-from ..config import Board
+from ..config import LINK_NAMES, Board
 from . import terms, theme
 from .state import AppState
 
 CARD_W, CARD_H, GAP = 211, 262, 24
 COLUMN = 1152          # content width at the design size
 MIN_SIDE = 64          # left/right margin
+DESIGN = (1280, 800)   # window size the card sizes above are drawn for
+
+
+def ui_scale(w: int, h: int) -> float:
+    """How much to grow cards when the window is bigger than the design size."""
+    return max(1.0, min(1.8, w / DESIGN[0], h / DESIGN[1]))
 
 
 def ago(dt: datetime) -> str:
@@ -31,12 +37,50 @@ def ago(dt: datetime) -> str:
     return "just now"
 
 
-def when(dt: datetime) -> str:
-    """'Today 14:52', 'Yesterday 18:40' or '16 Dec 09:15', local time."""
+def day(dt: datetime) -> str:
+    """'Today', 'Yesterday', '16 Dec', or '16 Dec 2025' for another year, local time. The one
+    date style used everywhere in the app."""
     local = dt.astimezone()
-    days = (datetime.now().astimezone().date() - local.date()).days
-    day = "Today" if days == 0 else "Yesterday" if days == 1 else local.strftime("%d %b")
-    return f"{day} {local:%H:%M}"
+    today = datetime.now().astimezone().date()
+    days = (today - local.date()).days
+    if days == 0:
+        return "Today"
+    if days == 1:
+        return "Yesterday"
+    text = f"{local.day} {local:%b}"
+    return text if local.year == today.year else f"{text} {local.year}"
+
+
+def when(dt: datetime) -> str:
+    """'Today 14:52', 'Yesterday 18:40', '16 Dec 09:15' or '16 Dec 2025 09:15', local time."""
+    return f"{day(dt)} {dt.astimezone():%H:%M}"
+
+
+def board_chip(state, board_id: str) -> tuple[str, str]:
+    """(text, chip colour key) saying what's on a board: the same on its tile and its page."""
+    from ..status import State
+
+    if board_id in state.loading and board_id not in state.releases:
+        return "Checking…", "na"
+    if state.off_tool(board_id):
+        return "Unrecorded version", "failed"
+    st = state.status(board_id)
+    if st.state is State.UP_TO_DATE:   # just what's on it; newer builds are a hint, not a verdict
+        n = state.newer_builds(board_id)
+        return (f"{n} newer build{'s' if n != 1 else ''}", "na") if n else ("Latest", "ok")
+    if st.state is State.LAST_FLASH_FAILED:
+        return "Last programming failed", "failed"
+    kind, _bl = state.bootloader_state(board_id)
+    if kind == "none":
+        return "No bootloader", "local"
+    if kind == "outdated":
+        return "Bootloader out of date", "local"
+    if st.state is State.LOCAL_BUILD:
+        from ..localbuild import LABELS
+        return LABELS.get(state.local_state(board_id), "Local build"), "local"
+    if st.state is State.NEVER_FLASHED:
+        return "No record", "na"
+    return "Offline", "na"
 
 
 # ------------------------------------------------------------------ board art
@@ -76,13 +120,141 @@ def placeholder_svg(variant: int) -> str:
 _svg_cache: dict[int, QSvgRenderer] = {}
 
 
+SHADOW_PAD = 26
+_shadow_cache: dict[tuple, QPixmap] = {}
+
+
+def _mix(a: str, b: str, t: float) -> QColor:
+    ca, cb = theme.qcolor(a), theme.qcolor(b)
+    return QColor.fromRgbF(*(x + (y - x) * t for x, y in zip(ca.getRgbF(), cb.getRgbF())))
+
+
+def card_shadow(w: int, h: int, alpha: int, dpr: float) -> QPixmap:
+    """A soft drop shadow for a w x h card, drawn once and kept."""
+    key = (w, h, alpha, round(dpr, 2))
+    pm = _shadow_cache.get(key)
+    if pm is None:
+        if len(_shadow_cache) > 32:
+            _shadow_cache.clear()
+        W, H = w + 2 * SHADOW_PAD, h + 2 * SHADOW_PAD
+        pm = QPixmap(round(W * dpr), round(H * dpr))
+        pm.fill(Qt.transparent)
+        q = QPainter(pm)
+        q.setRenderHint(QPainter.Antialiasing)
+        q.scale(dpr, dpr)
+        q.setPen(Qt.NoPen)
+        steps = 14
+        for i in range(steps):   # stacked rounded rects, faint at the edge, denser inside
+            inset = SHADOW_PAD * i / steps
+            q.setBrush(QColor(0, 0, 0, max(1, round(alpha * 2.2 / steps * (i + 1) / steps))))
+            q.drawRoundedRect(QRectF(inset, inset, W - 2 * inset, H - 2 * inset), 6 + SHADOW_PAD - inset,
+                              6 + SHADOW_PAD - inset)
+        q.end()
+        pm.setDevicePixelRatio(dpr)
+        _shadow_cache[key] = pm
+    return pm
+
+
+class RailHost(QWidget):
+    """Holds the cards and paints their shadows underneath them."""
+
+    def __init__(self, rail):
+        super().__init__()
+        self.rail = rail
+
+    def paintEvent(self, e):
+        p = QPainter(self)
+        dpr = self.devicePixelRatioF()
+        for c in self.rail.cards:
+            if not c.has_shadow:
+                continue
+            g = c.geometry()
+            alpha = theme.P.shadow + round(25 * c.hv)
+            p.drawPixmap(g.x() - SHADOW_PAD, g.y() - SHADOW_PAD + 8, card_shadow(g.width(), g.height(), alpha, dpr))
+        p.end()
+
+
+_art_cache: dict[tuple, QPixmap] = {}
+
+
+def paint_glow(p: QPainter, rect: QRectF) -> None:
+    """A soft pool of light behind a board, so the PCB stands out from the card. The gradient
+    fades to nothing before the edge of what's painted, so there is no visible rim."""
+    c = rect.center()
+    radius = min(rect.width(), rect.height() * 1.6) * 0.55
+    g = QRadialGradient(c, radius)
+    if theme.P.dark:
+        stops = ((0.0, 52), (0.35, 30), (0.7, 9), (1.0, 0))
+        base = (225, 232, 245)
+    else:
+        stops = ((0.0, 210), (0.35, 120), (0.7, 35), (1.0, 0))
+        base = (255, 255, 255)
+    for at, alpha in stops:
+        g.setColorAt(at, QColor(*base, alpha))
+    p.save()
+    p.setPen(Qt.NoPen)
+    p.setBrush(g)
+    p.drawRect(QRectF(c.x() - radius, c.y() - radius, radius * 2, radius * 2))
+    p.restore()
+
+
 def paint_board_art(p: QPainter, rect: QRectF, board: Board | None) -> None:
+    """The board's picture, rendered once per size and kept (painting it fresh was slow)."""
+    dpr = (p.device().devicePixelRatioF() if p.device() else 1.0) * p.transform().m11()
+    path = board.image_path() if board else None
+    mtime = path.stat().st_mtime if path and path.exists() else 0
+    key = (board.id if board else "", str(path), mtime, round(rect.width()), round(rect.height()), round(dpr, 2))
+    pm = _art_cache.get(key)
+    if pm is None:
+        if len(_art_cache) > 64:
+            _art_cache.clear()
+        pm = QPixmap(max(1, round(rect.width() * dpr)), max(1, round(rect.height() * dpr)))
+        pm.fill(Qt.transparent)
+        q = QPainter(pm)
+        q.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
+        q.scale(dpr, dpr)
+        _paint_board_art(q, QRectF(0, 0, rect.width(), rect.height()), board, dpr)
+        q.end()
+        pm.setDevicePixelRatio(dpr)
+        _art_cache[key] = pm
+    p.drawPixmap(rect.topLeft(), pm)
+
+
+_trim_cache: dict = {}
+
+
+def _trimmed(pix: QPixmap) -> QPixmap:
+    """The picture without its transparent margins, so every render fills its space the same
+    way however much empty border it was exported with."""
+    if pix.isNull() or not pix.hasAlphaChannel():
+        return pix
+    img = pix.toImage().convertToFormat(QImage.Format_ARGB32)
+    w, h = img.width(), img.height()
+    step = max(1, max(w, h) // 600)   # a coarse scan is plenty for finding the edges
+    xs, ys = [], []
+    for y in range(0, h, step):
+        for x in range(0, w, step):
+            if img.pixelColor(x, y).alpha() > 16:
+                xs.append(x)
+                ys.append(y)
+    if not xs:
+        return pix
+    x0, x1 = max(0, min(xs) - step), min(w - 1, max(xs) + step)
+    y0, y1 = max(0, min(ys) - step), min(h - 1, max(ys) + step)
+    return pix.copy(x0, y0, x1 - x0 + 1, y1 - y0 + 1)
+
+
+def _paint_board_art(p: QPainter, rect: QRectF, board: Board | None, dpr: float) -> None:
     """The board's own picture (ideally a transparent 3D render), else a stand-in."""
     pix = None
     if board and board.image_path():
-        pix = QPixmap(str(board.image_path()))
+        path = board.image_path()
+        key = (str(path), path.stat().st_mtime if path.exists() else 0)
+        pix = _trim_cache.get(key)
+        if pix is None:
+            pix = _trim_cache[key] = _trimmed(QPixmap(str(path)))
     if pix and not pix.isNull():
-        dpr = p.device().devicePixelRatioF() if p.device() else 1.0
+        rect = rect.adjusted(rect.width() * 0.04, rect.height() * 0.04, -rect.width() * 0.04, -rect.height() * 0.04)
         target = rect.size() * dpr
         scaled = pix.scaled(int(target.width()), int(target.height()), Qt.KeepAspectRatio,
                             Qt.SmoothTransformation)
@@ -109,37 +281,61 @@ class Card(QWidget):
 
     def __init__(self):
         super().__init__()
+        self.k = 1.0
         self.setFixedSize(CARD_W, CARD_H)
         self.setCursor(Qt.PointingHandCursor)
         self.hover = False
-        self.shadow = QGraphicsDropShadowEffect(self)
-        self.shadow.setOffset(0, 8)
-        self.shadow.setBlurRadius(28)
-        self.setGraphicsEffect(self.shadow)
+        self.hv = 0.0   # hover amount 0..1, animated so the highlight fades in and out
+        self.anim = QVariantAnimation(self, duration=140, startValue=0.0, endValue=1.0)
+        self.anim.setEasingCurve(QEasingCurve.OutCubic)
+        self.anim.valueChanged.connect(self._hover_step)
+        self.has_shadow = True   # painted by the rail underneath (a graphics effect was too slow)
         self.restyle()
 
+    def _hover_step(self, v) -> None:
+        self.hv = float(v)
+        self.update()
+        host = self.parentWidget()
+        if host is not None and self.has_shadow:
+            host.update(self.geometry().adjusted(-SHADOW_PAD, -SHADOW_PAD, SHADOW_PAD, SHADOW_PAD + 8))
+
+    def _animate(self, to: float) -> None:
+        self.anim.stop()
+        self.anim.setStartValue(self.hv)
+        self.anim.setEndValue(to)
+        self.anim.start()
+
+    def set_scale(self, k: float) -> None:
+        self.k = k
+        self.setFixedSize(round(CARD_W * k), round(CARD_H * k))
+        self.update()
+
+    def _painter(self) -> QPainter:
+        """Painter in design units: everything is drawn for a 211 x 262 card, then scaled."""
+        p = QPainter(self)
+        p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
+        p.scale(self.width() / CARD_W, self.height() / CARD_H)
+        return p
+
     def restyle(self) -> None:
-        self.shadow.setColor(QColor(0, 0, 0, theme.P.shadow + (25 if self.hover else 0)))
         self.update()
 
     def enterEvent(self, e):
         self.hover = True
-        self.restyle()
+        self._animate(1.0)
         super().enterEvent(e)
 
     def leaveEvent(self, e):
         self.hover = False
-        self.restyle()
+        self._animate(0.0)
         super().leaveEvent(e)
 
     def _frame(self, p: QPainter) -> QRectF:
         P = theme.P
-        r = QRectF(self.rect()).adjusted(0.5, 0.5, -0.5, -0.5)
+        r = QRectF(0, 0, CARD_W, CARD_H).adjusted(0.5, 0.5, -0.5, -0.5)
         path = QPainterPath()
-        path.addRoundedRect(r, 18, 18)
-        p.fillPath(path, QColor(P.hover if self.hover else P.card))
-        p.setPen(QPen(QColor(theme.ACCENT if self.hover else P.card_line), 1))
-        p.drawPath(path)
+        path.addRoundedRect(r, 6, 6)
+        p.fillPath(path, _mix(P.card, P.button if P.dark else "#ffffff", self.hv))   # lifts on hover, no outline
         return r
 
 
@@ -152,81 +348,98 @@ class BoardCard(Card):
 
     def refresh(self) -> None:
         b = self.board
-        st = self.state.status(b.id)
         cur = self.state.history.current(b.id)
+        presence = self.state.presence(b.id)
+        rep = self.state.reported.get(b.id)
         lines = [f"{b.name}: {b.description}" if b.description else b.name,
-                 f"On the car: {cur.tag} ({ago(cur.finished_at)})" if cur else "On the car: no record",
-                 f"Latest release: {st.latest_tag or 'unknown'}"]
-        wanted, ok = self.state.suite_match(b.id)
-        if wanted:
-            lines.append(f"{terms.SET} wants {wanted}" + ("" if ok else " (doesn't match)"))
-        self.setToolTip("\n".join(lines))
+                 {"online": f"On the bus, running {rep.version if rep else '?'}",
+                  "offline": "Not answering on the bus", "unknown": ""}[presence],
+                 f"Programmed {cur.tag} {ago(cur.finished_at)}" if cur else "Nothing programmed yet"]
+        newer = self.state.newer_builds(b.id)
+        if newer:
+            lines.append(f"{newer} newer build{'s' if newer != 1 else ''} on GitHub")
+        self.setToolTip("\n".join(x for x in lines if x))
+        # worked out here, not in paintEvent: each needs database lookups, and hover repaints often
+        self._version = self.state.version_on_car(b.id) or "—"
+        self._chip = self.chip()
         self.update()
 
     def chip(self) -> tuple[str, str]:
         """(text, state key) for the status chip."""
-        from ..status import State
-
-        if self.board.id in self.state.loading and self.board.id not in self.state.releases:
-            return "Checking…", "na"
-        st = self.state.status(self.board.id)
-        if st.state is State.UPDATE_AVAILABLE:
-            return f"Update to {st.latest_tag}", "update"
-        if st.state is State.UP_TO_DATE:
-            return "Current", "ok"
-        if st.state is State.LAST_FLASH_FAILED:
-            return "Last flash failed", "failed"
-        if st.state is State.LOCAL_BUILD:
-            return "Local build", "na"
-        if st.state is State.NEVER_FLASHED:
-            return "No record", "na"
-        return "Offline", "na"
+        return board_chip(self.state, self.board.id)
 
     def paintEvent(self, _e):
         P = theme.P
-        p = QPainter(self)
-        p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
+        p = self._painter()
         r = self._frame(p)
+        paint_glow(p, QRectF(r.x() + 8, r.y() + 14, r.width() - 16, 140))
+        if P.dark:   # brighter top edge, as if lit from above
+            lg = QLinearGradient(r.left(), 0, r.right(), 0)
+            lg.setColorAt(0, QColor(255, 255, 255, 0))
+            lg.setColorAt(0.5, QColor(255, 255, 255, 60))
+            lg.setColorAt(1, QColor(255, 255, 255, 0))
+            p.setPen(QPen(lg, 1))
+            p.drawLine(QPointF(r.left() + 6, r.top() + 0.5), QPointF(r.right() - 6, r.top() + 0.5))
         paint_board_art(p, QRectF(r.x() + 8, r.y() + 14, r.width() - 16, 140), self.board)
+
+        presence = self.state.presence(self.board.id)
+        if presence != "unknown":  # live dot: answering on the bus, or silent
+            dot = QRectF(r.x() + 16, r.y() + 16, 9, 9)
+            if presence == "online":
+                p.setPen(Qt.NoPen)
+                p.setBrush(QColor(theme.GOOD))
+            else:
+                p.setPen(QPen(QColor(P.muted), 1.4))
+                p.setBrush(Qt.NoBrush)
+            p.drawEllipse(dot)
 
         x, w = r.x() + 18, r.width() - 36
         f = QFont(p.font())
-        f.setPointSizeF(12.5)
+        f.setPointSizeF(theme.SUB)
         f.setWeight(QFont.DemiBold)
         p.setFont(f)
         p.setPen(QColor(P.fg))
         p.drawText(QRectF(x, 168, w, 24), Qt.AlignLeft | Qt.AlignVCenter,
                    p.fontMetrics().elidedText(self.board.name, Qt.ElideRight, int(w)))
-        f.setPointSizeF(9.5)
+        f.setPointSizeF(theme.SMALL)
         f.setWeight(QFont.Normal)
         p.setFont(f)
         p.setPen(QColor(P.muted))
         p.drawText(QRectF(x, 192, w, 18), Qt.AlignLeft | Qt.AlignVCenter,
                    p.fontMetrics().elidedText(self.board.description, Qt.ElideRight, int(w)))
 
-        cur = self.state.history.current(self.board.id)
-        f.setPointSizeF(10.5)
+        f.setPointSizeF(theme.BODY)
         f.setWeight(QFont.Medium)
         p.setFont(f)
         p.setPen(QColor(P.fg))
-        version = cur.tag.replace("local:", "") if cur else "—"
-        text, key = self.chip()
+        version = getattr(self, "_version", None) or "—"
+        if version.startswith("local:"):   # the chip says what it is; show the base commit
+            version = version[len("local:"):].replace("+modified", "").replace("unknown", "—")
+        text, key = getattr(self, "_chip", None) or self.chip()
+        # the version has its own line, so it's never cut short; colour is kept for problems
+        if version == "—":   # nothing recorded and the board hasn't said: say so, quietly
+            version = "No record"
+            p.setPen(QColor(P.muted))
+        p.drawText(QRectF(x, 212, w, 20), Qt.AlignLeft | Qt.AlignVCenter,
+                   p.fontMetrics().elidedText(version, Qt.ElideRight, int(w)))
         cf = QFont(f)
-        cf.setPointSizeF(9)
-        cf.setWeight(QFont.DemiBold)
-        p.setFont(cf)
-        cw = p.fontMetrics().horizontalAdvance(text) + 20
-        chip = QRectF(r.right() - 18 - cw, 222, cw, 24)
-        p.setFont(f)
-        p.drawText(QRectF(x, 222, chip.left() - x - 8, 24), Qt.AlignLeft | Qt.AlignVCenter,
-                   p.fontMetrics().elidedText(version, Qt.ElideRight, int(chip.left() - x - 8)))
-        bg, fg = theme.chip_colors(key)
-        p.setPen(Qt.NoPen)
-        p.setBrush(theme.qcolor(bg))
-        p.drawRoundedRect(chip, 12, 12)
-        p.setFont(cf)
-        p.setPen(QColor(fg))
-        p.drawText(chip, Qt.AlignCenter, text)
+        cf.setPointSizeF(theme.SMALL)
+        if key in ("ok", "na", ""):
+            p.setFont(cf)
+            p.setPen(QColor(P.muted))
+            p.drawText(QRectF(x, 234, w, 18), Qt.AlignLeft | Qt.AlignVCenter,
+                       p.fontMetrics().elidedText(text, Qt.ElideRight, int(w)))
+        else:
+            cf.setWeight(QFont.DemiBold)
+            p.setFont(cf)
+            cw = min(p.fontMetrics().horizontalAdvance(text) + 18, w)
+            chip = QRectF(x, 233, cw, 21)
+            bg, fg = theme.chip_colors(key)
+            p.setPen(Qt.NoPen)
+            p.setBrush(theme.qcolor(bg))
+            p.drawRoundedRect(chip, 3, 3)
+            p.setPen(QColor(fg))
+            p.drawText(chip, Qt.AlignCenter, text)
         p.end()
 
     def mouseReleaseEvent(self, e):
@@ -238,7 +451,7 @@ class BoardCard(Card):
 class AddCard(Card):
     def __init__(self):
         super().__init__()
-        self.setGraphicsEffect(None)
+        self.has_shadow = False
         self.setToolTip("Add a board")
 
     def restyle(self) -> None:
@@ -246,26 +459,25 @@ class AddCard(Card):
 
     def paintEvent(self, _e):
         P = theme.P
-        p = QPainter(self)
-        p.setRenderHint(QPainter.Antialiasing)
-        r = QRectF(self.rect()).adjusted(1, 1, -1, -1)
-        pen = QPen(QColor(theme.ACCENT if self.hover else P.line), 1.5, Qt.DashLine)
-        pen.setDashPattern([4, 3])
-        p.setPen(pen)
-        p.setBrush(Qt.NoBrush)
-        p.drawRoundedRect(r, 18, 18)
+        p = self._painter()
+        r = QRectF(0, 0, CARD_W, CARD_H).adjusted(1, 1, -1, -1)
+        p.setPen(Qt.NoPen)   # no dashed outline: a faint fill that firms up on hover
+        bg = _mix(P.card, P.button if P.dark else "#ffffff", self.hv)
+        bg.setAlphaF(0.45 + 0.55 * self.hv)
+        p.setBrush(bg)
+        p.drawRoundedRect(r, 6, 6)
         c = r.center()
         p.setPen(Qt.NoPen)
         p.setBrush(QColor(P.toggle_on if P.dark else P.card))
         p.drawEllipse(QRectF(c.x() - 22, c.y() - 40, 44, 44))
         f = QFont(p.font())
-        f.setPointSizeF(16)
+        f.setPointSizeF(theme.PAGE)
         p.setFont(f)
         p.setPen(QColor(P.fg))
         p.drawText(QRectF(c.x() - 22, c.y() - 40, 44, 44), Qt.AlignCenter, "+")
-        f.setPointSizeF(10)
+        f.setPointSizeF(theme.BODY)
         p.setFont(f)
-        p.setPen(QColor(P.fg if self.hover else P.muted))
+        p.setPen(_mix(P.muted, P.fg, self.hv))
         p.drawText(QRectF(r.x(), c.y() + 12, r.width(), 22), Qt.AlignCenter, "Add board")
         p.end()
 
@@ -276,24 +488,60 @@ class AddCard(Card):
 
 
 class Fade(QWidget):
-    """Fades the right edge of the carousel into the background."""
+    """Fades one edge of the carousel into the window background. It paints the window's own
+    background (glow included) with a soft alpha ramp, so there's no flat band, and caches the
+    result per size and theme."""
 
-    def __init__(self, parent):
+    def __init__(self, parent, side: str = "right"):
         super().__init__(parent)
+        self.side = side
         self.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self._key, self._pm = None, None
+
+    def _backdrop(self):
+        w = self.parentWidget()
+        while w is not None and not hasattr(w, "_paint_bg"):
+            w = w.parentWidget()
+        return w
 
     def paintEvent(self, _e):
-        from PySide6.QtGui import QLinearGradient
+        from PySide6.QtGui import QLinearGradient, QPixmap
 
+        bg = self._backdrop()
+        dpr = self.devicePixelRatioF()
+        origin = self.mapTo(bg, self.rect().topLeft()) if bg else None
+        key = (theme.P.name, self.size().toTuple(), dpr, origin.toTuple() if origin else None,
+               bg.size().toTuple() if bg else None)
+        if key != self._key:
+            self._key = key
+            pm = QPixmap(max(1, round(self.width() * dpr)), max(1, round(self.height() * dpr)))
+            pm.setDevicePixelRatio(dpr)
+            pm.fill(Qt.transparent)
+            q = QPainter(pm)
+            if bg is not None and getattr(bg, "_pm", None) is not None:
+                src = bg._pm
+                k = src.devicePixelRatio()
+                q.drawPixmap(QRectF(0, 0, self.width(), self.height()), src,
+                             QRectF(origin.x() * k, origin.y() * k, self.width() * k, self.height() * k))
+            else:
+                q.fillRect(self.rect(), QColor(theme.P.bg))
+            r = QRectF(self.rect())
+            g = QLinearGradient(r.topLeft(), r.topRight())
+            solid, clear = QColor(0, 0, 0, 255), QColor(0, 0, 0, 0)
+            if self.side == "right":
+                g.setColorAt(0, clear)
+                g.setColorAt(0.8, solid)
+                g.setColorAt(1, solid)
+            else:
+                g.setColorAt(0, solid)
+                g.setColorAt(0.2, solid)
+                g.setColorAt(1, clear)
+            q.setCompositionMode(QPainter.CompositionMode_DestinationIn)
+            q.fillRect(r, g)
+            q.end()
+            self._pm = pm
         p = QPainter(self)
-        r = QRectF(self.rect())
-        g = QLinearGradient(r.topLeft(), r.topRight())
-        c = QColor(theme.P.bg)
-        t = QColor(c)
-        t.setAlpha(0)
-        g.setColorAt(0, t)
-        g.setColorAt(1, c)
-        p.fillRect(r, g)
+        p.drawPixmap(0, 0, self._pm)
         p.end()
 
 
@@ -311,16 +559,36 @@ class Rail(QScrollArea):
         self.setFixedHeight(CARD_H + 40)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.cards: list[Card] = []
-        self.host = QWidget()
+        self.host = RailHost(self)
         self.host.setAttribute(Qt.WA_TranslucentBackground)
         self.setWidget(self.host)
         self.viewport().setAutoFillBackground(False)
-        self.fade = Fade(self.viewport())
+        self.fade = Fade(self.viewport(), "right")
+        self.fade_l = Fade(self.viewport(), "left")
         self.anim = QPropertyAnimation(self.horizontalScrollBar(), b"value", self)
         self.anim.setDuration(320)
         self.anim.setEasingCurve(QEasingCurve.OutCubic)
-        self.horizontalScrollBar().valueChanged.connect(lambda _v: self.moved.emit())
+        self.horizontalScrollBar().valueChanged.connect(lambda _v: (self._place_fades(), self.moved.emit()))
         self.side = MIN_SIDE
+        self.k = 1.0
+
+    def set_scale(self, k: float) -> None:
+        if abs(k - self.k) < 0.01:
+            return
+        self.k = k
+        self.side = round(MIN_SIDE * k)
+        self.setFixedHeight(round(CARD_H * k) + 40)
+        for c in self.cards:
+            c.set_scale(k)
+        self.relayout()
+
+    @property
+    def cw(self) -> int:
+        return round(CARD_W * self.k)
+
+    @property
+    def gap(self) -> int:
+        return round(GAP * self.k)
 
     def set_cards(self, cards: list[Card]) -> None:
         for c in self.cards:
@@ -329,28 +597,39 @@ class Rail(QScrollArea):
         self.cards = cards
         for c in cards:
             c.setParent(self.host)
+            c.set_scale(self.k)
             c.show()
         self.relayout()
 
     @property
     def overflowing(self) -> bool:
         n = len(self.cards)
-        return n * CARD_W + (n - 1) * GAP > self.viewport().width() - 2 * self.side
+        return n * self.cw + (n - 1) * self.gap > self.viewport().width() - 2 * self.side
 
     def relayout(self) -> None:
         n = len(self.cards)
         vw = self.viewport().width()
-        row = n * CARD_W + max(0, n - 1) * GAP
+        row = n * self.cw + max(0, n - 1) * self.gap
         over = self.overflowing
         left = self.side if over else max(self.side, (vw - row) // 2)
         width = left + row + (self.side if over else 0)
-        self.host.resize(max(vw, width), CARD_H + 40)
+        self.host.resize(max(vw, width), self.height())
         for i, c in enumerate(self.cards):
-            c.move(left + i * (CARD_W + GAP), 12)
-        self.fade.setVisible(over and self.horizontalScrollBar().value() < self.horizontalScrollBar().maximum())
-        self.fade.setGeometry(vw - 120, 0, 120, self.viewport().height())
-        self.fade.raise_()
+            c.move(left + i * (self.cw + self.gap), 12)
+        self._place_fades()
         self.moved.emit()
+
+    def _place_fades(self) -> None:
+        sb = self.horizontalScrollBar()
+        over = self.overflowing
+        vw, vh = self.viewport().width(), self.viewport().height()
+        fw = max(40, self.side)   # just the margin: whole cards are never faded, only the one peeking in
+        self.fade.setGeometry(vw - fw, 0, fw, vh)
+        self.fade_l.setGeometry(0, 0, fw, vh)
+        self.fade.setVisible(over and sb.value() < sb.maximum())
+        self.fade_l.setVisible(over and sb.value() > 0)
+        self.fade.raise_()
+        self.fade_l.raise_()
 
     def resizeEvent(self, e):
         super().resizeEvent(e)
@@ -358,8 +637,8 @@ class Rail(QScrollArea):
 
     def page(self, direction: int) -> None:
         sb = self.horizontalScrollBar()
-        per = max(1, (self.viewport().width() - 2 * self.side + GAP) // (CARD_W + GAP))
-        step = per * (CARD_W + GAP)
+        per = max(1, (self.viewport().width() - 2 * self.side + self.gap) // (self.cw + self.gap))
+        step = per * (self.cw + self.gap)
         target = max(0, min(sb.maximum(), sb.value() + direction * step))
         self.anim.stop()
         self.anim.setStartValue(sb.value())
@@ -380,7 +659,7 @@ class Rail(QScrollArea):
         """1-based first and last card index fully in view."""
         x0 = self.horizontalScrollBar().value()
         vw = self.viewport().width()
-        shown = [i + 1 for i, c in enumerate(self.cards) if c.x() >= x0 and c.x() + CARD_W <= x0 + vw]
+        shown = [i + 1 for i, c in enumerate(self.cards) if c.x() >= x0 and c.x() + self.cw <= x0 + vw]
         return (shown[0], shown[-1]) if shown else (0, 0)
 
     def paintEvent(self, e):
@@ -422,7 +701,7 @@ def hairline() -> QFrame:
 class RecentPanel(QFrame):
     open_history = Signal()
     open_board = Signal(str)
-    ROWS = 4
+    ROWS = 6
 
     def __init__(self, state: AppState):
         super().__init__()
@@ -431,7 +710,7 @@ class RecentPanel(QFrame):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(22, 16, 22, 14)
         lay.setSpacing(8)
-        head, _ = panel_head("Recent flashes", "View all", self.open_history.emit)
+        head, _ = panel_head("Recently programmed", "View all", self.open_history.emit)
         lay.addLayout(head)
         self.grid = QGridLayout()
         self.grid.setHorizontalSpacing(0)
@@ -449,7 +728,7 @@ class RecentPanel(QFrame):
         names = {b.id: b.name for b in self.state.boards}
         recs = self.state.history.recent(self.ROWS)
         if not recs:
-            empty = QLabel("Nothing flashed yet. Pick a board above to start.")
+            empty = QLabel("No programming records.")
             empty.setObjectName("muted")
             empty.setStyleSheet(f"color:{P.muted}; padding-top:10px;")
             self.grid.addWidget(empty, 0, 0)
@@ -462,9 +741,9 @@ class RecentPanel(QFrame):
                 result, color = (msg if len(msg) < 26 else "Failed"), theme.BAD
             cells = [
                 (names.get(r.board_id, r.board_id), P.fg, 500),
-                (r.tag.replace("local:", "file "), P.muted, 400),
+                (self.state.describe(r)[0], P.muted, 400),
                 (r.user or "?", P.muted, 400),
-                ({"can": "CAN-S"}.get(r.transport, r.transport.upper()), P.muted, 400),
+                (LINK_NAMES.get(r.transport, r.transport), P.muted, 400),
                 (when(r.finished_at), P.muted, 400),
                 (result, color, 500),
             ]
@@ -481,11 +760,12 @@ class RecentPanel(QFrame):
 
 
 class TargetPanel(QFrame):
-    """The active baseline: which boards don't match, and a button to flash them."""
+    """Car state: which package the car matches, or what changed since the last one saved or
+    loaded. Packages are save points, so nothing here says the car is wrong."""
 
-    change = Signal()
-    compare = Signal()
-    flash = Signal(list)   # board ids to bring in line
+    change = Signal()          # open the packages list
+    plan = Signal()            # plan a new package
+    load = Signal(str)         # load a package by id
 
     def __init__(self, state: AppState):
         super().__init__()
@@ -494,7 +774,7 @@ class TargetPanel(QFrame):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(22, 16, 22, 16)
         lay.setSpacing(0)
-        head, self.change_btn = panel_head(f"Active {terms.set_}", "Change", self.change.emit)
+        head, self.change_btn = panel_head("Car state", terms.SETS, self.change.emit)
         lay.addLayout(head)
         lay.addSpacing(8)
         self.name = QLabel()
@@ -511,62 +791,88 @@ class TargetPanel(QFrame):
         lay.addSpacing(12)
         btns = QHBoxLayout()
         btns.setSpacing(10)
-        self.compare_btn = QPushButton("Compare")
-        self.compare_btn.setCursor(Qt.PointingHandCursor)
-        self.compare_btn.clicked.connect(self.compare.emit)
-        self.flash_btn = QPushButton()
-        self.flash_btn.setObjectName("primary")
-        self.flash_btn.setCursor(Qt.PointingHandCursor)
-        self.flash_btn.clicked.connect(lambda: self.flash.emit(self._todo))
-        btns.addWidget(self.compare_btn, 1)
-        btns.addWidget(self.flash_btn, 1)
+        self.save_btn = QPushButton(f"Plan a {terms.set_}…")
+        self.save_btn.setCursor(Qt.PointingHandCursor)
+        self.save_btn.clicked.connect(self.plan.emit)
+        self.load_btn = QPushButton()
+        self.load_btn.setObjectName("primary")
+        self.load_btn.setCursor(Qt.PointingHandCursor)
+        self.load_btn.clicked.connect(lambda: self.load.emit(self._back) if self._back else self.change.emit())
+        sp = self.load_btn.sizePolicy()
+        sp.setRetainSizeWhenHidden(True)
+        self.load_btn.setSizePolicy(sp)
+        btns.addWidget(self.save_btn, 1)
+        btns.addWidget(self.load_btn, 1)
         lay.addLayout(btns)
-        self._todo: list[str] = []
+        self._back = ""
+        self.setContextMenuPolicy(Qt.CustomContextMenu)   # right-click: copy what the car runs
+        self.customContextMenuRequested.connect(self._menu)
         self.refresh()
 
+    def _menu(self, _pos) -> None:
+        from PySide6.QtGui import QCursor, QGuiApplication
+
+        m = QMenu(self)
+        m.addAction("Copy car state", lambda: QGuiApplication.clipboard().setText(self.state.car_summary()))
+        theme.round_menu(m)
+        m.exec(QCursor.pos())
+
     def refresh(self) -> None:
+        self._refresh()
+        self.save_btn.setVisible(self.state.can("admin"))
+        if self._back and not self.state.can("program"):   # viewers can look at packages, not load them
+            self._back = ""
+            self.load_btn.setText(f"Open {terms.sets_}")
+
+    def _refresh(self) -> None:
         while self.rows.count():
             w = self.rows.takeAt(0).widget()
             if w:
+                w.setParent(None)
                 w.deleteLater()
         P = theme.P
-        suite = self.state.suites.active
-        if not suite:
-            self.name.setText(f"No {terms.set_} picked")
-            self.sub.setText(f"A {terms.set_} is the set of versions the car should run.")
-            self.sub.setWordWrap(True)
-            self.change_btn.setText("Pick")
-            self.flash_btn.hide()
-            self.compare_btn.setText(f"Manage {terms.sets_}")
-            self._todo = []
+        cs = self.state.car_state()
+        self._back = ""
+        if cs is None:
+            self.name.setText(f"No {terms.sets_}")
+            self.sub.setText("")
+            self.load_btn.setText(f"Open {terms.sets_}")
             return
-        self.change_btn.setText("Change")
-        self.compare_btn.setText("Compare")
-        self.name.setText(suite.name)
-        part = [b for b in self.state.boards if suite.wanted(b.id)]
-        off = [b for b in part if not self.state.suite_match(b.id)[1]]
-        self.sub.setText(f"{len(part) - len(off)} of {len(part)} boards match")
-        for b in off[:3]:
-            cur = self.state.history.current(b.id)
-            row = QLabel(f"<span style='color:{P.fg}; font-weight:500'>{b.name}</span>")
-            have = cur.tag if cur else "no record"
-            right = QLabel(f"{have} → {suite.wanted(b.id)}")
+        kind, package, changed = cs
+        if kind == "other":
+            self.name.setText(f"Not a saved {terms.set_}")
+            self.sub.setText(f"Load a {terms.set_}, or plan one for this state.")
+            self.load_btn.setText(f"Load a {terms.set_}…")
+            return
+        if kind == "matches":
+            self.name.setText(package.name)
+            self.sub.setText(f"The car matches this {terms.set_}")
+            self.load_btn.setText(f"Load a {terms.set_}…")
+            return
+        self.name.setText(f"Changed since {package.name}")
+        self.sub.setText(f"{len(changed)} board{'s' if len(changed) != 1 else ''} differ")
+        for bid in changed[:3]:
+            b = self.state.board(bid)
+            row = QLabel(f"<span style='color:{P.fg}; font-weight:500'>{b.name if b else bid}</span>")
+            have = self.state.version_on_car(bid) or "No record"
+            if have.startswith("local:"):
+                have = "Local build"
+            right = QLabel(f"{package.label(bid)} → {have}")
             right.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
             w = QWidget()
-            h = QHBoxLayout(w)
-            h.setContentsMargins(0, 7, 0, 7)
-            h.addWidget(row)
-            h.addStretch()
-            h.addWidget(right)
+            hl = QHBoxLayout(w)
+            hl.setContentsMargins(0, 7, 0, 7)
+            hl.addWidget(row)
+            hl.addStretch()
+            hl.addWidget(right)
             w.setStyleSheet(f"QWidget{{border-top:1px solid {P.line};}} QLabel{{border:none; color:{P.muted};}}")
             self.rows.addWidget(w)
-        if len(off) > 3:
-            more = QLabel(f"and {len(off) - 3} more")
+        if len(changed) > 3:
+            more = QLabel(f"and {len(changed) - 3} more")
             more.setObjectName("muted")
             self.rows.addWidget(more)
-        self._todo = [b.id for b in off]
-        self.flash_btn.setVisible(bool(off))
-        self.flash_btn.setText(f"Flash {len(off)} board{'s' if len(off) != 1 else ''}")
+        self._back = package.id
+        self.load_btn.setText(f"Back to {package.name}" if len(package.name) < 16 else "Load it again")
 
 
 # ------------------------------------------------------------------ page
@@ -574,9 +880,12 @@ class HomePage(QWidget):
     open_board = Signal(str)
     add_board = Signal()
     edit_board = Signal(str)
-    manage_suites = Signal()
+    program_build = Signal(str)   # program the newest build in the board's workspace
+    install_bootloader = Signal(str)
+    manage_packages = Signal()
+    plan_package = Signal()
+    load_package = Signal(str)
     open_history = Signal()
-    flash_boards = Signal(list)
 
     def __init__(self, state: AppState):
         super().__init__()
@@ -586,6 +895,7 @@ class HomePage(QWidget):
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 30, 0, 24)
         outer.setSpacing(0)
+        outer.addStretch(1)  # keeps the content vertically centred in a big window
 
         head = QHBoxLayout()
         head.setContentsMargins(MIN_SIDE, 0, MIN_SIDE, 0)
@@ -627,14 +937,15 @@ class HomePage(QWidget):
 
         self.recent.open_history.connect(self.open_history)
         self.recent.open_board.connect(self.open_board)
-        self.target.change.connect(self.manage_suites)
-        self.target.compare.connect(self.manage_suites)
-        self.target.flash.connect(self.flash_boards)
+        self.target.change.connect(self.manage_packages)
+        self.target.plan.connect(self.plan_package)
+        self.target.load.connect(self.load_package)
 
         state.boards_changed.connect(self.rebuild)
         state.releases_changed.connect(self._refresh_one)
         state.history_changed.connect(self._history_changed)
-        state.suites_changed.connect(self.refresh_all)
+        state.packages_changed.connect(self.refresh_all)
+        state.team_changed.connect(self.rebuild)
         self.rebuild()
 
     def rebuild(self) -> None:
@@ -646,9 +957,10 @@ class HomePage(QWidget):
             c.customContextMenuRequested.connect(lambda _pos, bid=b.id: self._menu(bid))
             self.tiles[b.id] = c
             cards.append(c)
-        add = AddCard()
-        add.clicked.connect(lambda _id: self.add_board.emit())
-        cards.append(add)
+        if self.state.can("admin"):
+            add = AddCard()
+            add.clicked.connect(lambda _id: self.add_board.emit())
+            cards.append(add)
         self.rail.set_cards(cards)
         self.target.refresh()
         self.recent.refresh()
@@ -657,9 +969,18 @@ class HomePage(QWidget):
         from PySide6.QtGui import QCursor
 
         m = QMenu(self)
+        from ..localbuild import latest_build
+
         m.addAction("Open", lambda: self.open_board.emit(board_id))
-        m.addAction("Edit board…", lambda: self.edit_board.emit(board_id))
-        m.addAction("Check for new releases", lambda: self.state.refresh_releases(board_id))
+        if self.state.can("program"):
+            if latest_build(self.state.settings.workspaces.get(board_id)):
+                m.addAction("Program your build", lambda: self.program_build.emit(board_id))
+            m.addAction("Install bootloader…", lambda: self.install_bootloader.emit(board_id))
+        if self.state.can("admin"):
+            m.addAction("Edit board…", lambda: self.edit_board.emit(board_id))
+        m.addSeparator()
+        m.addAction("Refresh builds from GitHub", lambda: self.state.refresh_releases(board_id))
+        theme.round_menu(m)
         m.exec(QCursor.pos())
 
     def _update_nav(self) -> None:
@@ -686,12 +1007,42 @@ class HomePage(QWidget):
     def _history_changed(self, board_id: str) -> None:
         self._refresh_one(board_id)
         self.recent.refresh()
+        self.target.refresh()
 
     def refresh_all(self) -> None:
         for t in self.tiles.values():
             t.refresh()
         self.target.refresh()
         self.recent.refresh()
+
+    def resizeEvent(self, e):
+        super().resizeEvent(e)
+        win = self.window()
+        k = ui_scale(win.width(), win.height())
+        self.rail.set_scale(k)
+        if abs(k - getattr(self, "_k", 1.0)) >= 0.05:  # text grows with the cards, once resizing pauses
+            self._pending_k = k
+            if not hasattr(self, "_restyle_timer"):
+                from PySide6.QtCore import QTimer
+                self._restyle_timer = QTimer(self, singleShot=True, interval=150)
+                self._restyle_timer.timeout.connect(self._apply_text_scale)
+            self._restyle_timer.start()
+        side = round(MIN_SIDE * k)
+        self.head.setContentsMargins(side, 0, side, 0)
+        self.panels.layout().setContentsMargins(side, 0, side, 0)
+        self.panels.layout().setSpacing(round(GAP * k))
+        rows = max(4, min(10, 4 + (win.height() - DESIGN[1]) // 70))  # more recent flashes when there's room
+        if rows != self.recent.ROWS:
+            self.recent.ROWS = rows
+            self.recent.refresh()
+
+    def _apply_text_scale(self) -> None:
+        k = self._k = self._pending_k
+        self.setStyleSheet(
+            f"QWidget {{ font-size: {theme.BODY * k:.1f}pt; }} QLabel#h1 {{ font-size: {theme.PAGE * k:.1f}pt; }}"
+            f" QLabel#panelTitle {{ font-size: {theme.BODY * k:.1f}pt; }}"
+            f" QLabel#big {{ font-size: {theme.TITLE * k:.1f}pt; }}"
+            f" QPushButton#link {{ font-size: {theme.BODY * k:.1f}pt; }}")
 
     def restyle(self) -> None:
         for c in self.rail.cards:

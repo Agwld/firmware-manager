@@ -1,6 +1,8 @@
 """Settings, board editor, firmware package and history dialogs.
 
-Firmware packages are stored as "suites" in code and in the shared state repo."""
+Each dialog shows only the options that apply to the current choices; rarely needed
+ones sit in a collapsed "Advanced" section.
+"""
 
 from __future__ import annotations
 
@@ -8,197 +10,56 @@ import re
 import shutil
 from pathlib import Path
 
-from PySide6.QtCore import Qt, QUrl
-from PySide6.QtGui import QColor, QDesktopServices
+from PySide6.QtCore import QRectF, Qt, QUrl
+from PySide6.QtGui import QColor, QDesktopServices, QPainter
 from PySide6.QtWidgets import (
-    QCheckBox, QColorDialog, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout,
-    QGroupBox, QHBoxLayout, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMessageBox,
-    QPushButton, QSpinBox, QTableWidget, QTableWidgetItem, QVBoxLayout, QWidget, QHeaderView,
+    QCheckBox, QComboBox, QFileDialog, QHBoxLayout, QLabel, QLineEdit, QPushButton, QSpinBox, QVBoxLayout,
+    QWidget,
 )
 
 from ..config import (
-    BACKENDS, CAN_ID_LAST, CAN_NODE_COUNT, KNOWN_CAN_DEVICES, TRANSPORTS, Board, CanIds, Settings, can_pair_for_node,
-    images_dir, node_of, user_data_dir, validate_boards,
+    CAN_ID_LAST, KNOWN_CAN_DEVICES, Board, CanIds, Settings, can_pair_for_node, images_dir,
+    user_data_dir, validate_boards,
 )
-from ..suites import IGNORE, Suite
-from . import terms
+from ..packages import IGNORE, IMAGE, Package
+from . import terms, theme
+from .sheet import Section, Segmented, Sheet, ask, notify
+from .. import github_auth
 
+LINKS = [("can", "CAN"), ("usb", "USB"), ("rs232", "Serial"), ("net", "OTA"), ("stlink", "ST-Link")]
+OTA_KINDS = [("wifi", "Wi-Fi"), ("cellular", "Cellular")]
 BITRATES = [1_000_000, 500_000, 250_000, 125_000]
+OTHER = "__other__"
+NONE = "__none__"
 
 
 def _combo(pairs, current) -> QComboBox:
     c = QComboBox()
     for key, label in pairs:
         c.addItem(label, key)
-    i = c.findData(current)
-    c.setCurrentIndex(max(0, i))
+    c.setCurrentIndex(max(0, c.findData(current)))
     return c
 
 
-class HexSpin(QSpinBox):
-    def __init__(self, maximum=0x1FFFFFFF):
-        super().__init__()
-        self.setRange(0, maximum)
-        self.setDisplayIntegerBase(16)
-        self.setPrefix("0x")
+def _made(iso: str) -> str:
+    """'today', 'yesterday' or '16 Dec' for a package's ISO creation date."""
+    from datetime import date, datetime
+
+    from .home import day
+    try:
+        d = date.fromisoformat(iso[:10])
+    except ValueError:
+        return iso
+    text = day(datetime(d.year, d.month, d.day, 12).astimezone())
+    return text.lower() if text in ("Today", "Yesterday") else text
 
 
-# --------------------------------------------------------------------------- settings
-
-
-class SettingsDialog(QDialog):
-    def __init__(self, settings: Settings, parent=None):
-        super().__init__(parent)
-        self.setWindowTitle("Settings")
-        self.setMinimumWidth(520)
-        self.s = settings
-        lay = QVBoxLayout(self)
-
-        conn = QGroupBox("Connection to the car")
-        f = QFormLayout(conn)
-        self.transport = _combo(TRANSPORTS, settings.transport)
-        f.addRow("Link", self.transport)
-        self.can_device = QComboBox()
-        self.can_device.setEditable(True)
-        for key, label in KNOWN_CAN_DEVICES:
-            self.can_device.addItem(f"{key}  ({label})", key)
-        idx = self.can_device.findData(settings.can_device)
-        if idx >= 0:
-            self.can_device.setCurrentIndex(idx)
-        else:
-            self.can_device.setEditText(settings.can_device)
-        self.can_device.setToolTip("Any CAN adapter LibOpenBLT supports. Type a custom device name if yours "
-                                   "is not listed (on Linux: a SocketCAN interface such as can0).")
-        f.addRow("CAN adapter", self.can_device)
-        self.can_channel = QSpinBox()
-        self.can_channel.setRange(0, 15)
-        self.can_channel.setValue(settings.can_channel)
-        f.addRow("CAN channel", self.can_channel)
-        self.can_bitrate = QComboBox()
-        for b in BITRATES:
-            self.can_bitrate.addItem(f"{b // 1000} kbit/s", b)
-        self.can_bitrate.setCurrentIndex(max(0, self.can_bitrate.findData(settings.can_bitrate)))
-        f.addRow("CAN bitrate", self.can_bitrate)
-        self.serial_port = QLineEdit(settings.serial_port)
-        f.addRow("Serial port", self.serial_port)
-        self.serial_baud = QComboBox()
-        for b in (57600, 115200, 230400, 460800):
-            self.serial_baud.addItem(str(b), b)
-        self.serial_baud.setCurrentIndex(max(0, self.serial_baud.findData(settings.serial_baud)))
-        f.addRow("Serial baud", self.serial_baud)
-        self.net_address = QLineEdit(settings.net_address)
-        self.net_address.setPlaceholderText("IP or hostname of the board")
-        f.addRow("TCP/IP address", self.net_address)
-        self.net_port = QSpinBox()
-        self.net_port.setRange(1, 65535)
-        self.net_port.setValue(settings.net_port)
-        f.addRow("TCP/IP port", self.net_port)
-        lay.addWidget(conn)
-
-        fl = QGroupBox("Flashing")
-        f2 = QFormLayout(fl)
-        self.backend = _combo(BACKENDS, settings.backend)
-        f2.addRow("Backend", self.backend)
-        row = QHBoxLayout()
-        self.openblt_dir = QLineEdit(settings.openblt_dir)
-        self.openblt_dir.setPlaceholderText("bundled with the app")
-        browse = QPushButton("…")
-        browse.clicked.connect(self._browse_openblt)
-        row.addWidget(self.openblt_dir)
-        row.addWidget(browse)
-        w = QWidget()
-        w.setLayout(row)
-        f2.addRow("OpenBLT folder", w)
-        self.t4 = QSpinBox()
-        self.t4.setRange(1000, 60000)
-        self.t4.setSingleStep(1000)
-        self.t4.setSuffix(" ms")
-        self.t4.setValue(settings.timeout_t4_ms)
-        self.t4.setToolTip("Erase timeout (XCP T4). STM32F7 128/256 KiB sectors can take seconds to erase.")
-        f2.addRow("Erase timeout", self.t4)
-        test = QPushButton("Test OpenBLT library")
-        test.clicked.connect(self._test_lib)
-        f2.addRow("", test)
-        lay.addWidget(fl)
-
-        gh = QGroupBox("GitHub")
-        f3 = QFormLayout(gh)
-        self.token = QLineEdit(settings.github_token)
-        self.token.setEchoMode(QLineEdit.Password)
-        self.token.setPlaceholderText("needed for private repos and to avoid rate limits")
-        f3.addRow("Access token", self.token)
-        self.prerelease = QCheckBox("Show pre-releases")
-        self.prerelease.setChecked(settings.include_prereleases)
-        f3.addRow("", self.prerelease)
-        self.state_repo = QLineEdit(settings.state_repo)
-        self.state_repo.setPlaceholderText("e.g. Agwld/sufst-car-state  (blank = this PC only)")
-        self.state_repo.setToolTip("Private repo that keeps boards, firmware packages and flash history the same "
-                                   "on every PC. The token needs read/write (Contents) access to it.")
-        f3.addRow("Shared state repo", self.state_repo)
-        lay.addWidget(gh)
-
-        open_dir = QPushButton("Open data folder")
-        open_dir.clicked.connect(lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(user_data_dir()))))
-        bb = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
-        bb.addButton(open_dir, QDialogButtonBox.ResetRole)
-        bb.accepted.connect(self.accept)
-        bb.rejected.connect(self.reject)
-        lay.addWidget(bb)
-
-        self.transport.currentIndexChanged.connect(self._sync_enabled)
-        self._sync_enabled()
-
-    def _sync_enabled(self) -> None:
-        t = self.transport.currentData()
-        for w in (self.can_device, self.can_channel, self.can_bitrate):
-            w.setEnabled(t == "can")
-        for w in (self.serial_port, self.serial_baud):
-            w.setEnabled(t == "rs232")
-        for w in (self.net_address, self.net_port):
-            w.setEnabled(t == "net")
-
-    def _browse_openblt(self) -> None:
-        d = QFileDialog.getExistingDirectory(self, "Folder with libopenblt / BootCommander")
-        if d:
-            self.openblt_dir.setText(d)
-
-    def _device_name(self) -> str:
-        text = self.can_device.currentText().strip()
-        data = self.can_device.currentData()
-        if data and text.startswith(data):
-            return data
-        return text.split()[0] if text else ""
-
-    def _test_lib(self) -> None:
-        from ..flasher.libopenblt import library_version
-
-        s = Settings(**{**self.s.__dict__, "openblt_dir": self.openblt_dir.text().strip()})
-        try:
-            QMessageBox.information(self, "OpenBLT", f"LibOpenBLT {library_version(s)} loaded OK.")
-        except Exception as exc:
-            QMessageBox.warning(self, "OpenBLT", str(exc))
-
-    def apply(self) -> Settings:
-        s = self.s
-        s.transport = self.transport.currentData()
-        s.can_device = self._device_name()
-        s.can_channel = self.can_channel.value()
-        s.can_bitrate = self.can_bitrate.currentData()
-        s.serial_port = self.serial_port.text().strip()
-        s.serial_baud = self.serial_baud.currentData()
-        s.net_address = self.net_address.text().strip()
-        s.net_port = self.net_port.value()
-        s.backend = self.backend.currentData()
-        s.openblt_dir = self.openblt_dir.text().strip()
-        s.timeout_t4_ms = self.t4.value()
-        s.github_token = self.token.text().strip()
-        s.include_prereleases = self.prerelease.isChecked()
-        s.state_repo = _repo_from_text(self.state_repo.text()) if self.state_repo.text().strip() else ""
-        s.save()
-        return s
-
-
-# --------------------------------------------------------------------------- boards
+def _link_button(text: str, slot) -> QPushButton:
+    b = QPushButton(text)
+    b.setObjectName("rowLink")
+    b.setCursor(Qt.PointingHandCursor)
+    b.clicked.connect(slot)
+    return b
 
 
 def _repo_from_text(text: str) -> str:
@@ -207,114 +68,479 @@ def _repo_from_text(text: str) -> str:
     return m.group(1) if m else text
 
 
-class BoardDialog(QDialog):
+# --------------------------------------------------------------------------- settings
+
+
+class SettingsDialog(Sheet):
+    def __init__(self, settings: Settings, parent=None, adapters: list | None = None):
+        super().__init__("Settings", parent=parent, width=620)
+        self.s = settings
+        self.adapters = adapters  # plugged-in adapters, or None when that can't be checked
+
+        # connection ---------------------------------------------------------
+        conn = self.conn = Section("Connection to the car")
+        self.link = conn.row("link", "Link", Segmented(LINKS, settings.transport))
+        self.link.changed.connect(self._refresh)
+
+        self.can_device = QComboBox()
+        if adapters is None:
+            for key, label in KNOWN_CAN_DEVICES:
+                self.can_device.addItem(label, key)
+            known = self.can_device.findData(settings.can_device)
+        else:  # only what is plugged in
+            for a in adapters:
+                self.can_device.addItem(a.label, (a.device, a.channel))
+            if not adapters:
+                self.can_device.addItem("No adapter connected", NONE)
+            known = next((i for i, a in enumerate(adapters)
+                          if (a.device, a.channel) == (settings.can_device, settings.can_channel)), -1)
+            if known < 0 and settings.can_device not in dict(KNOWN_CAN_DEVICES):
+                known = -1  # a custom device: falls through to "Other…"
+            elif known < 0:
+                known = 0
+        self.can_device.addItem("Other…", OTHER)
+        self.can_device.setCurrentIndex(known if known >= 0 else self.can_device.count() - 1)
+        self.can_device.currentIndexChanged.connect(self._refresh)
+        conn.row("adapter", "CAN adapter", self.can_device)
+        self.can_custom = QLineEdit("" if self.can_device.currentData() != OTHER else settings.can_device)
+        self.can_custom.setPlaceholderText("LibOpenBLT device name, e.g. peak_pcanusb or can0")
+        conn.row("custom", "Device name", self.can_custom)
+        self.can_channel = QSpinBox()
+        self.can_channel.setRange(0, 15)
+        self.can_channel.setValue(settings.can_channel)
+        self.can_channel.setMaximumWidth(80)
+        conn.row("channel", "Channel", self.can_channel, "Port on multi-port adapters.")
+        self.can_bitrate = _combo([(b, f"{b / 1e6:g} Mbit/s" if b >= 1e6 else f"{b // 1000} kbit/s")
+                                   for b in BITRATES], settings.can_bitrate)
+        self.can_bitrate.setMaximumWidth(160)
+        conn.row("bitrate", "Bus bitrate", self.can_bitrate, "Car bus: 1 Mbit/s.")
+
+        self.serial_port = QLineEdit(settings.serial_port)
+        self.serial_port.setPlaceholderText("e.g. COM3")
+        conn.row("port", "Serial port", self.serial_port)
+        self.serial_baud = _combo([(b, f"{b} baud") for b in (57600, 115200, 230400, 460800)], settings.serial_baud)
+        conn.row("baud", "Speed", self.serial_baud)
+
+        self.ota_kind = conn.row("ota", "Connection", Segmented(OTA_KINDS, settings.ota_kind))
+        self.ota_kind.changed.connect(self._refresh)
+        self.cell_note = QLabel("Cellular OTA not supported yet.")
+        self.cell_note.setObjectName("muted")
+        self.cell_note.setWordWrap(True)
+        conn.row("cell", "", self.cell_note)
+
+        self.net_address = QLineEdit(settings.net_address)
+        self.net_address.setPlaceholderText("IP address or hostname of the board")
+        conn.row("addr", "Address", self.net_address)
+        self.net_port = QSpinBox()
+        self.net_port.setRange(1, 65535)
+        self.net_port.setValue(settings.net_port)
+        self.net_port.setMaximumWidth(100)
+        conn.row("netport", "Port", self.net_port)
+
+        self.usb_note = QLabel("No settings for USB.")
+        self.usb_note.setObjectName("muted")
+        conn.full(self.usb_note)
+        from ..flasher.stlink import find_openocd
+        self.stlink_note = QLabel("No settings for ST-Link." if find_openocd() else
+                                  "OpenOCD is missing from this copy of the app. Reinstall it.")
+        self.stlink_note.setObjectName("muted")
+        conn.full(self.stlink_note)
+        self.add(conn)
+
+        # team --------------------------------------------------------------
+        team = Section()
+        self.account = QWidget()
+        ah = QHBoxLayout(self.account)
+        ah.setContentsMargins(0, 2, 0, 2)
+        ah.setSpacing(14)
+        self.mark = GitHubMark()
+        ah.addWidget(self.mark)
+        who = QVBoxLayout()
+        who.setSpacing(1)
+        self.account_lbl = QLabel()
+        self.account_lbl.setStyleSheet(f"font-weight:600; font-size:{theme.SUB}pt;")
+        self.account_sub = QLabel()
+        self.account_sub.setObjectName("muted")
+        who.addWidget(self.account_lbl)
+        who.addWidget(self.account_sub)
+        ah.addLayout(who, 1)
+        self.sign_in_btn = QPushButton("Sign in")
+        self.sign_in_btn.setObjectName("primary")
+        self.sign_in_btn.setCursor(Qt.PointingHandCursor)
+        self.sign_in_btn.clicked.connect(self._sign_in)
+        ah.addWidget(self.sign_in_btn)
+        self.sign_out_btn = QPushButton("Sign out")
+        self.sign_out_btn.setCursor(Qt.PointingHandCursor)
+        self.sign_out_btn.clicked.connect(self._sign_out)
+        ah.addWidget(self.sign_out_btn)
+        team.full(self.account)
+        self.add(team)
+
+        # developer (hidden; click the version 20 times) ---------------------
+        dev = self.dev = Section("Developer")
+        self.state_repo = QLineEdit(settings.state_repo)
+        self.state_repo.setPlaceholderText("owner/repo, blank to keep everything on this PC")
+        dev.row("repo", "Shared repo", self.state_repo, "Repo for shared boards, packages and programming history.")
+        self.add(dev)
+        dev.setVisible(settings.developer)
+
+        data = self.button("Open data folder", lambda: QDesktopServices.openUrl(
+            QUrl.fromLocalFile(str(user_data_dir()))), left=True)
+        data.setObjectName("rowLink")
+        self._taps = 0
+        self.title_lbl.mousePressEvent = self._title_clicked  # 20 clicks on "Settings" = developer settings
+
+        self.button("Cancel", self.reject)
+        self.button("Save", self.accept, primary=True)
+        self._show_account()
+        self._refresh()
+        self._settle()
+
+    def _settle(self) -> None:
+        """Size for the tallest link choice, so switching links doesn't resize the window."""
+        link, ota, dev = self.link.value, self.ota_kind.value, self.can_device.currentIndex()
+        other = self.can_device.findData(OTHER)
+
+        def put(t, kind=None, other_dev=False):
+            def f():
+                self.link.value = t
+                if kind:
+                    self.ota_kind.value = kind
+                if other_dev and other >= 0:
+                    self.can_device.blockSignals(True)
+                    self.can_device.setCurrentIndex(other)
+                    self.can_device.blockSignals(False)
+                self._refresh()
+            return f
+
+        def restore():
+            self.can_device.blockSignals(True)
+            self.can_device.setCurrentIndex(dev)
+            self.can_device.blockSignals(False)
+            self.link.value, self.ota_kind.value = link, ota
+            self._refresh()
+
+        self.settle([put("can"), put("can", other_dev=True), put("usb"), put("rs232"), put("net", "wifi"),
+                     put("net", "cellular"), put("stlink"), restore])
+
+    DEV_TAPS = 20
+
+    def _title_clicked(self, e) -> None:
+        """Clicking the "Settings" title 20 times turns developer settings on or off."""
+        self._taps += 1
+        if self._taps >= self.DEV_TAPS:
+            self._taps = 0
+            self._toggle_dev()
+        Sheet.mousePressEvent(self, e)  # still drags the window
+
+    def _toggle_dev(self) -> None:
+        self.dev.setVisible(not self.dev.isVisible())
+        self.adjustSize()
+
+    # GitHub account ------------------------------------------------------
+    def _show_account(self) -> None:
+        signed_in = bool(self.s.github_token)
+        user = self.s.github_user
+        self.account_lbl.setText((f"@{user}" if user else "GitHub") if signed_in else "GitHub")
+        role = ""
+        team = getattr(self.parent(), "state", None) and self.parent().state.team
+        if signed_in and team is not None and team.members:
+            from ..team import ROLE_NAMES
+            role = "  ·  " + ROLE_NAMES[team.role_of(user)]
+        self.account_sub.setText(("Signed in" + role) if signed_in else "Sign in to GitHub to sync")
+        self.mark.user = user if signed_in else ""
+        self.mark.update()
+        self.sign_in_btn.setVisible(not signed_in)
+        self.sign_out_btn.setVisible(signed_in)
+
+    def _signed_in(self, token: str, user: str) -> None:
+        self.s.github_token, self.s.github_user = token, user
+        self.s.save()
+        self._show_account()
+
+    def _sign_in(self) -> None:
+        if github_auth.available():
+            dlg = SignInSheet(self)
+            if dlg.exec() and dlg.token:
+                self._signed_in(dlg.token, dlg.user)
+            return
+        from PySide6.QtCore import QThreadPool
+        from .workers import CallJob
+
+        self.sign_in_btn.setEnabled(False)
+        self.sign_in_btn.setText("Waiting for browser sign-in…")
+        job = CallJob(github_auth.sign_in_with_git)
+        self._job = job
+
+        def done(result):
+            self.sign_in_btn.setEnabled(True)
+            self.sign_in_btn.setText("Sign in")
+            self._signed_in(*result)
+
+        def failed(exc):
+            self.sign_in_btn.setEnabled(True)
+            self.sign_in_btn.setText("Sign in")
+            notify(self, "Couldn't sign in", str(exc), "error")
+
+        job.signals.done.connect(done)
+        job.signals.failed.connect(failed)
+        QThreadPool.globalInstance().start(job)
+
+    def _sign_out(self) -> None:
+        self._signed_in("", "")
+
+    def _refresh(self) -> None:
+        t = self.link.value
+        sec = self.conn
+        other = self.can_device.currentData() == OTHER
+        pick_channel = other or self.adapters is None
+        wifi = t == "net" and self.ota_kind.value == "wifi"
+        for key, vis in (("adapter", t == "can"), ("custom", t == "can" and other), ("channel", t == "can" and pick_channel),
+                         ("port", t == "rs232"), ("baud", t == "rs232"), ("ota", t == "net"),
+                         ("cell", t == "net" and not wifi), ("addr", wifi), ("netport", wifi),
+                         ("bitrate", t == "can")):
+            sec.show_row(key, vis)
+        self.usb_note.setVisible(t == "usb")
+        self.stlink_note.setVisible(t == "stlink")
+
+    def _device_name(self) -> str:
+        d = self.can_device.currentData()
+        if d == OTHER:
+            return self.can_custom.text().strip() or self.s.can_device
+        if d == NONE:
+            return self.s.can_device
+        return d[0] if isinstance(d, tuple) else d
+
+    def _channel(self) -> int:
+        d = self.can_device.currentData()
+        return d[1] if isinstance(d, tuple) else self.can_channel.value()
+
+    def apply(self) -> Settings:
+        s = self.s
+        s.transport = self.link.value
+        s.can_device = self._device_name()
+        s.can_channel = self._channel()
+        s.can_bitrate = self.can_bitrate.currentData()
+        s.serial_port = self.serial_port.text().strip()
+        s.serial_baud = self.serial_baud.currentData()
+        s.net_address = self.net_address.text().strip()
+        s.net_port = self.net_port.value()
+        s.ota_kind = self.ota_kind.value
+        s.developer = self.dev.isVisible()
+        s.state_repo = _repo_from_text(self.state_repo.text()) if self.state_repo.text().strip() else ""
+        s.save()
+        return s
+
+
+class GitHubMark(QWidget):
+    """GitHub logo when signed out; the user's initial in an accent circle when signed in."""
+
+    PATH = ("M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37"
+            "-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87"
+            ".87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08"
+            "-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16"
+            " 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01"
+            " 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z")
+
+    def __init__(self):
+        super().__init__()
+        self.setFixedSize(40, 40)
+        self.user = ""
+
+    def paintEvent(self, _e):
+        from PySide6.QtCore import QByteArray
+        from PySide6.QtSvg import QSvgRenderer
+
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        r = QRectF(self.rect())
+        if self.user:
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(theme.ACCENT))
+            p.drawEllipse(r)
+            f = p.font()
+            f.setPointSizeF(theme.SUB)
+            f.setBold(True)
+            p.setFont(f)
+            p.setPen(QColor("#ffffff"))
+            p.drawText(r, Qt.AlignCenter, self.user[0].upper())
+        else:
+            svg = (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16"><path fill="{theme.P.fg}" '
+                   f'd="{self.PATH}"/></svg>')
+            QSvgRenderer(QByteArray(svg.encode())).render(p, r.adjusted(4, 4, -4, -4))
+        p.end()
+
+
+class SignInSheet(Sheet):
+    """GitHub device-flow sign-in: show a code, open github.com, wait for approval."""
+
+    def __init__(self, parent=None):
+        super().__init__("Sign in to GitHub", parent=parent, width=420)
+        self.token = self.user = ""
+        self._cancelled = False
+        box = Section()
+        self.code = QLabel("…")
+        self.code.setAlignment(Qt.AlignCenter)
+        self.code.setTextInteractionFlags(Qt.TextSelectableByMouse)
+        self.code.setStyleSheet(f"font-size: {theme.HERO}pt; font-weight: 700; letter-spacing: 2px;")
+        self.code.setMinimumHeight(56)
+        box.full(self.code)
+        self.status = QLabel("Getting a code from GitHub…")
+        self.status.setObjectName("muted")
+        self.status.setAlignment(Qt.AlignCenter)
+        self.status.setWordWrap(True)
+        self.status.setMinimumSize(420 - 56 - 40, 44)
+        box.full(self.status)
+        self.add(box)
+        self.button("Cancel", self.reject)
+        self.open_btn = self.button("Copy code and open GitHub", self._open, primary=True)
+        self.open_btn.setEnabled(False)
+        self._device = None
+        self._run(github_auth.start, self._got_code)
+
+    def _run(self, fn, ok, *args, **kw) -> None:
+        from PySide6.QtCore import QThreadPool
+        from .workers import CallJob
+
+        job = CallJob(fn, *args, **kw)
+        job.signals.done.connect(ok)
+        job.signals.failed.connect(self._failed)
+        self._job = job
+        QThreadPool.globalInstance().start(job)
+
+    def _got_code(self, device) -> None:
+        self._device = device
+        self.code.setText(device.user_code)
+        self.status.setText("Enter this code on GitHub and approve.")
+        self.open_btn.setEnabled(True)
+        self._run(lambda: self._finish(device), self._done)
+
+    def _finish(self, device):
+        token = github_auth.wait_for_token(device, cancelled=lambda: self._cancelled)
+        return token, github_auth.whoami(token)
+
+    def _open(self) -> None:
+        from PySide6.QtGui import QGuiApplication
+
+        QGuiApplication.clipboard().setText(self._device.user_code)
+        QDesktopServices.openUrl(QUrl(self._device.verification_uri))
+        self.status.setText("Code copied.")
+
+    def _done(self, result) -> None:
+        self.token, self.user = result
+        self.accept()
+
+    def _failed(self, exc) -> None:
+        if not self._cancelled:
+            self.status.setText(str(exc))
+            self.open_btn.setEnabled(False)
+
+    def done(self, r) -> None:
+        self._cancelled = True
+        super().done(r)
+
+
+# --------------------------------------------------------------------------- boards
+
+
+class Thumb(QWidget):
+    """Small preview of the board picture."""
+
+    def __init__(self):
+        super().__init__()
+        self.setFixedSize(96, 64)
+        self.board: Board | None = None
+
+    def paintEvent(self, _e):
+        from .home import paint_board_art
+
+        p = QPainter(self)
+        p.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(theme.P.hover))
+        p.drawRoundedRect(QRectF(self.rect()), 8, 8)
+        paint_board_art(p, QRectF(self.rect()).adjusted(4, 4, -4, -4), self.board)
+        p.end()
+
+
+class BoardDialog(Sheet):
     """Add or edit one board. `others` are the remaining boards, for clash checks."""
 
-    def __init__(self, board: Board | None, others: list[Board], parent=None):
-        super().__init__(parent)
-        self.setWindowTitle("Edit board" if board else "Add board")
-        self.setMinimumWidth(480)
+    def __init__(self, board: Board | None, others: list[Board], parent=None, can_remove: bool = False):
+        super().__init__("Edit board" if board else "Add board", parent=parent, width=560)
         self.others = others
         self.original = board
         self.deleted = False
+        self.result_board: Board | None = None
         b = board or self._suggest_new(others)
         self.color = b.color
         self.image = b.image
 
-        lay = QVBoxLayout(self)
-        f = QFormLayout()
-        self.name = QLineEdit(b.name)
-        f.addRow("Name", self.name)
-        self.bid = QLineEdit(b.id)
-        self.bid.setToolTip("Short key used in history. Changing it later loses the link to old history.")
-        f.addRow("ID", self.bid)
-        self.desc = QLineEdit(b.description)
-        f.addRow("Description", self.desc)
-        self.repo = QLineEdit(b.repo)
-        self.repo.setPlaceholderText("owner/repo or GitHub URL")
-        f.addRow("GitHub repo", self.repo)
-        self.asset = QLineEdit(b.asset)
-        f.addRow("Release file", self.asset)
-        self.mcu = QLineEdit(b.mcu)
-        f.addRow("MCU", self.mcu)
-
-        self.color_btn = QPushButton()
-        self.color_btn.clicked.connect(self._pick_color)
-        f.addRow("Tile colour", self.color_btn)
-        img_row = QHBoxLayout()
+        main = Section()
+        self.name = main.row("name", "Name", QLineEdit(b.name))
+        self.name.setPlaceholderText("e.g. Pedal box")
+        self.desc = main.row("desc", "Description", QLineEdit(b.description))
+        self.desc.setPlaceholderText("One line, shown on the card")
+        self.repo = main.row("repo", "GitHub repo", QLineEdit(b.repo), "Where the board's firmware releases are.")
+        self.repo.setPlaceholderText("owner/name or a link to the repo")
+        pic = QWidget()
+        ph = QHBoxLayout(pic)
+        ph.setContentsMargins(0, 0, 0, 0)
+        ph.setSpacing(10)
+        self.thumb = Thumb()
+        ph.addWidget(self.thumb)
+        pv = QVBoxLayout()
+        pv.setSpacing(8)
+        pv.addStretch()
         self.img_lbl = QLabel()
-        img_btn = QPushButton("Choose…")
-        img_btn.clicked.connect(self._pick_image)
-        clr = QPushButton("Clear")
-        clr.clicked.connect(lambda: self._set_image(""))
-        img_row.addWidget(self.img_lbl, 1)
-        img_row.addWidget(img_btn)
-        img_row.addWidget(clr)
-        iw = QWidget()
-        iw.setLayout(img_row)
-        f.addRow("Picture", iw)
-        lay.addLayout(f)
+        self.img_lbl.setObjectName("muted")
+        pv.addWidget(self.img_lbl)
+        prow = QHBoxLayout()
+        prow.setContentsMargins(0, 0, 0, 0)
+        prow.setSpacing(8)
+        choose = QPushButton("Choose picture…")
+        choose.setCursor(Qt.PointingHandCursor)
+        choose.clicked.connect(self._pick_image)
+        prow.addWidget(choose)
+        self.clear_img = _link_button("Remove", lambda: self._set_image(""))
+        prow.addWidget(self.clear_img)
+        prow.addStretch()
+        pv.addLayout(prow)
+        pv.addStretch()
+        ph.addLayout(pv, 1)
+        main.row("pic", "Picture", pic, "Transparent PNG render recommended.")
+        self.add(main)
 
-        can = QGroupBox("OpenBLT bootloader (must match the board's bootloader build)")
-        cf = QFormLayout(can)
-        self.slot = QComboBox()
-        taken = {node_of(o.can.tx_id, o.can.rx_id): o.name for o in others}
-        for n in range(CAN_NODE_COUNT):
-            tx, rx = can_pair_for_node(n)
-            owner = taken.get(n)
-            self.slot.addItem(f"Slot {n}: 0x{tx:X} / 0x{rx:X}" + (f"  (used by {owner})" if owner else "  (free)"), n)
-        self.slot.addItem("Custom ids", -1)
-        cur = node_of(b.can.tx_id, b.can.rx_id)
-        self.slot.setCurrentIndex(self.slot.findData(cur if cur is not None else -1))
-        self.slot.currentIndexChanged.connect(self._slot_changed)
-        cf.addRow("CAN-S slot", self.slot)
-        self.tx = HexSpin()
-        self.tx.setValue(b.can.tx_id)
-        cf.addRow("PC → board CAN id", self.tx)
-        self.rx = HexSpin()
-        self.rx.setValue(b.can.rx_id)
-        cf.addRow("Board → PC CAN id", self.rx)
-        self.ext = QCheckBox("29-bit ids")
-        self.ext.setChecked(b.can.extended)
-        cf.addRow("", self.ext)
-        self.cm = QSpinBox()
-        self.cm.setRange(0, 255)
-        self.cm.setValue(b.connect_mode)
-        cf.addRow("XCP connect mode", self.cm)
-        hint = QLabel("Pick a free slot; flash the board's bootloader with the same ids.")
-        hint.setObjectName("muted")
-        hint.setWordWrap(True)
-        cf.addRow("", hint)
-        self.link_boxes = {}
-        lrow = QHBoxLayout()
-        for key, label in TRANSPORTS:
-            cb = QCheckBox(key.upper() if key != "rs232" else "Serial")
-            cb.setToolTip(label)
-            cb.setChecked(key in b.links)
-            self.link_boxes[key] = cb
-            lrow.addWidget(cb)
-        lw = QWidget()
-        lw.setLayout(lrow)
-        cf.addRow("Can be flashed over", lw)
-        lay.addWidget(can)
+        flash = Section("Programming")
+        also = QWidget()
+        ah = QHBoxLayout(also)
+        ah.setContentsMargins(0, 0, 0, 0)
+        ah.setSpacing(18)
+        self.usb = QCheckBox("USB")
+        self.usb.setChecked("usb" in b.links)
+        self.serial = QCheckBox("Serial")
+        self.serial.setChecked("rs232" in b.links)
+        self.net = QCheckBox("OTA")
+        self.net.setChecked("net" in b.links)
+        for cb in (self.usb, self.serial, self.net):
+            ah.addWidget(cb)
+        ah.addStretch()
+        flash.row("also", "Also programmed over", also)
+        self.flash_section = flash
+        self.add(flash)
 
-        bb = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
-        if board:
-            rm = QPushButton("Remove board")
-            rm.setObjectName("danger")
-            rm.clicked.connect(self._remove)
-            bb.addButton(rm, QDialogButtonBox.DestructiveRole)
-        bb.accepted.connect(self._save)
-        bb.rejected.connect(self.reject)
-        lay.addWidget(bb)
-        self._refresh_color()
+        # Fixed per board and not worth showing: id (made from the name), release file, MCU, connect mode.
+        self.fixed = b
+
+        if board and can_remove:   # developer settings only
+            self.button("Remove board", self._remove, danger=True, left=True)
+        self.button("Cancel", self.reject)
+        self.button("Save" if board else "Add board", self._save, primary=True)
         self._set_image(self.image)
-        self._slot_changed()
-        self.result_board: Board | None = None
 
     @staticmethod
     def _suggest_new(others: list[Board]) -> Board:
-        """Next free node on the CAN-S scheme (CMD 0x7E5 + 2n, RESP CMD + 1)."""
+        """A new board gets the next free bootloader CAN ID pair automatically. Next free node on the bootloader CAN ID scheme (CMD 0x7E5 + 2n, RESP CMD + 1)."""
         used = {o.can.tx_id for o in others} | {o.can.rx_id for o in others}
         n = 0
         while any(i in used for i in can_pair_for_node(n)) and can_pair_for_node(n)[1] <= CAN_ID_LAST:
@@ -322,30 +548,13 @@ class BoardDialog(QDialog):
         tx, rx = can_pair_for_node(n)
         return Board(id="", name="", repo="", can=CanIds(tx, rx, False), connect_mode=0)
 
-    def _slot_changed(self) -> None:
-        n = self.slot.currentData()
-        custom = n is None or n < 0
-        for w in (self.tx, self.rx, self.ext):
-            w.setEnabled(custom)
-        if not custom:
-            tx, rx = can_pair_for_node(n)
-            self.tx.setValue(tx)
-            self.rx.setValue(rx)
-            self.ext.setChecked(False)
-
-    def _refresh_color(self) -> None:
-        self.color_btn.setStyleSheet(f"background:{self.color};")
-        self.color_btn.setText(self.color)
-
-    def _pick_color(self) -> None:
-        c = QColorDialog.getColor(QColor(self.color), self)
-        if c.isValid():
-            self.color = c.name()
-            self._refresh_color()
-
     def _set_image(self, name: str) -> None:
         self.image = name
-        self.img_lbl.setText(name or "none")
+        self.img_lbl.setText(name or "Default picture")
+        self.clear_img.setVisible(bool(name))
+        preview = Board(id=self.original.id if self.original else "new", name="", repo="", image=name)
+        self.thumb.board = preview
+        self.thumb.update()
 
     def _pick_image(self) -> None:
         path, _ = QFileDialog.getOpenFileName(self, "Board picture", "", "Images (*.png *.jpg *.jpeg)")
@@ -356,222 +565,98 @@ class BoardDialog(QDialog):
             self._set_image(dest.name)
 
     def _remove(self) -> None:
-        if QMessageBox.question(self, "Remove board", f"Remove {self.original.name} from the car? "
-                                "Its flash history is kept.") == QMessageBox.Yes:
+        if ask(self, f"Remove {self.original.name}?", "Removed from every PC. Programming history is kept.",
+               "Remove", danger=True):
             self.deleted = True
             self.accept()
 
     def _save(self) -> None:
         name = self.name.text().strip()
-        bid = re.sub(r"[^a-z0-9_-]", "_", (self.bid.text().strip() or name).lower())
+        bid = self.original.id if self.original else re.sub(r"[^a-z0-9_-]", "_", name.lower())
         repo = _repo_from_text(self.repo.text())
         if not name or not bid or "/" not in repo:
-            QMessageBox.warning(self, "Missing details", "Name and a GitHub repo (owner/name) are required.")
+            notify(self, "Missing details", "Name and GitHub repo (owner/name) required.")
             return
+        b_can = self.fixed.can
+        if any(o.can.tx_id in (b_can.tx_id, b_can.rx_id) or o.can.rx_id in (b_can.tx_id, b_can.rx_id)
+               for o in self.others):
+            b_can = self._suggest_new(self.others).can   # clash (e.g. a board added on another PC): reassign
+        links = ["can"] + [k for k, cb in (("usb", self.usb), ("rs232", self.serial), ("net", self.net))
+                           if cb.isChecked()]
         board = Board(
             id=bid, name=name, repo=repo, description=self.desc.text().strip(),
-            asset=self.asset.text().strip() or "*.srec", mcu=self.mcu.text().strip(), color=self.color,
-            can=CanIds(self.tx.value(), self.rx.value(), self.ext.isChecked()),
-            connect_mode=self.cm.value(), image=self.image,
-            links=[k for k, cb in self.link_boxes.items() if cb.isChecked()] or ["can"],
+            asset=self.fixed.asset or "*.srec", mcu=self.fixed.mcu, color=self.color,
+            can=b_can,   # assigned automatically, never edited
+            connect_mode=self.fixed.connect_mode, image=self.image, links=links,
         )
         try:
             validate_boards(self.others + [board])
         except ValueError as exc:
-            QMessageBox.warning(self, "Clash", str(exc))
+            notify(self, "ID clash with another board", str(exc), "error")
             return
         self.result_board = board
         self.accept()
 
 
-# --------------------------------------------------------------------------- suites
+# --------------------------------------------------------------------------- packages
 
 
-class SuiteEditor(QDialog):
-    """Pick a target version per board for one firmware package."""
+class PackageEditor(Sheet):
+    """Plan a package (or change one): an exact build for every board. Every board starts with
+    nothing picked, and Save stays off until each one has a build."""
 
-    def __init__(self, suite: Suite, boards: list[Board], releases: dict, parent=None):
-        super().__init__(parent)
-        self.setWindowTitle(f"Edit {terms.set_}")
-        self.setMinimumWidth(520)
-        self.suite = suite
-        lay = QVBoxLayout(self)
-        f = QFormLayout()
-        self.name = QLineEdit(suite.name)
-        self.name.setPlaceholderText("e.g. FSG Endurance")
-        f.addRow("Name", self.name)
-        lay.addLayout(f)
-        self.table = QTableWidget(len(boards), 2)
-        self.table.setHorizontalHeaderLabels(["Board", "Version"])
-        self.table.horizontalHeader().setSectionResizeMode(1, QHeaderView.Stretch)
-        self.table.verticalHeader().hide()
+    def __init__(self, package: Package, boards: list[Board], releases: dict, parent=None, local_builds=None):
+        super().__init__(f"Edit {package.name}" if package.id else f"Plan a {terms.set_}", parent=parent, width=560)
+        local_builds = local_builds or {}   # board id -> [(image:<hash>, label)] programmed at testing
+        self.package = package
+        top = Section()
+        self.name = top.row("name", "Name", QLineEdit(package.name))
+        self.name.setPlaceholderText("e.g. Launch control")
+        self.add(top)
+        vers = Section("Builds")
         self.combos: dict[str, QComboBox] = {}
-        for i, b in enumerate(boards):
-            self.table.setItem(i, 0, QTableWidgetItem(b.name))
+        for b in boards:
             c = QComboBox()
-            c.setEditable(True)
-            c.addItem(f"(not in this {terms.set_})", IGNORE)
+            c.addItem("Pick a build", "")
+            want = package.versions.get(b.id, IGNORE)
+            locals_ = list(local_builds.get(b.id, []))
+            if want.startswith(IMAGE) and all(v != want for v, _ in locals_):
+                locals_.insert(0, (want, package.label(b.id)))
+            for value, label in locals_:   # builds made on a laptop, kept by their exact file
+                c.addItem(label, value)
             for r in releases.get(b.id) or []:
-                c.addItem(r.tag, r.tag)
-            want = suite.versions.get(b.id, IGNORE)
-            idx = c.findData(want)
-            if idx >= 0:
-                c.setCurrentIndex(idx)
-            else:
-                c.setEditText(want)
-            self.table.setCellWidget(i, 1, c)
+                if not getattr(r, "usable", True) or not r.pick_asset(b.asset):
+                    continue   # nothing to program: a failed build, or a release with no file
+                c.addItem(f"{r.tag}  ·  {_first_line_of(r)}" if r.kind == "build" else r.tag, r.tag)
+            if want not in ("", IGNORE) and c.findData(want) < 0:
+                c.addItem(want, want)   # a build we haven't loaded (offline) stays selectable
+            c.setCurrentIndex(max(0, c.findData(want)) if want not in ("", IGNORE) else 0)
+            c.currentIndexChanged.connect(self._check)
+            vers.row(b.id, b.name, c)
             self.combos[b.id] = c
-        lay.addWidget(self.table)
-        bb = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
-        bb.accepted.connect(self._save)
-        bb.rejected.connect(self.reject)
-        lay.addWidget(bb)
+        self.add(vers)
+        self.button("Cancel", self.reject)
+        self.save_btn = self.button("Save", self._save, primary=True)
+        self.name.textChanged.connect(self._check)
+        self._check()
+
+    def _check(self, *_a) -> None:
+        self.save_btn.setEnabled(bool(self.name.text().strip())
+                                 and all(c.currentData() for c in self.combos.values()))
 
     def _save(self) -> None:
-        if not self.name.text().strip():
-            QMessageBox.warning(self, "Name", f"Give the {terms.set_} a name.")
-            return
-        self.suite.name = self.name.text().strip()
-        versions = {}
-        for bid, c in self.combos.items():
-            text = c.currentText().strip()
-            versions[bid] = IGNORE if (not text or text == c.itemText(0)) else text
-        self.suite.versions = versions
+        self.package.name = self.name.text().strip()
+        old = dict(self.package.versions)
+        self.package.versions = {bid: c.currentData() for bid, c in self.combos.items()}
+        # a board whose build changed needs its file kept again
+        self.package.images = {bid: h for bid, h in self.package.images.items()
+                             if old.get(bid) == self.package.versions.get(bid)}
+        self.package.labels = {bid: c.currentText() for bid, c in self.combos.items()
+                             if self.package.versions[bid].startswith(IMAGE)}
         self.accept()
 
 
-class SuitesDialog(QDialog):
-    def __init__(self, state, parent=None):
-        super().__init__(parent)
-        self.state = state
-        self.setWindowTitle(f"Firmware {terms.sets_}")
-        self.setMinimumSize(460, 360)
-        lay = QVBoxLayout(self)
-        info = QLabel(f"A firmware {terms.set_} is the set of versions the whole car should run, e.g. for an "
-                      f"event. The home page checks every board against the active {terms.set_}.")
-        info.setWordWrap(True)
-        info.setObjectName("muted")
-        lay.addWidget(info)
-        self.list = QListWidget()
-        self.list.itemDoubleClicked.connect(lambda _i: self._edit())
-        lay.addWidget(self.list, 1)
-        row = QHBoxLayout()
-        for text, fn in (("New…", self._new), ("Edit…", self._edit), ("Set active", self._activate),
-                         ("Delete", self._delete)):
-            b = QPushButton(text)
-            b.clicked.connect(fn)
-            row.addWidget(b)
-        snap = QPushButton("Snapshot car")
-        snap.setToolTip(f"New {terms.set_} from what is on the car now")
-        snap.clicked.connect(self._snapshot)
-        row.addWidget(snap)
-        lay.addLayout(row)
-        close = QDialogButtonBox(QDialogButtonBox.Close)
-        close.rejected.connect(self.reject)
-        lay.addWidget(close)
-        self._fill()
-
-    def _fill(self) -> None:
-        self.list.clear()
-        for s in self.state.suites.suites:
-            active = " (active)" if s.id == self.state.suites.active_id else ""
-            it = QListWidgetItem(f"{s.name}{active}  —  {s.created}")
-            it.setData(Qt.UserRole, s.id)
-            self.list.addItem(it)
-
-    def _current(self) -> Suite | None:
-        it = self.list.currentItem()
-        return self.state.suites.get(it.data(Qt.UserRole)) if it else None
-
-    def _open_editor(self, suite: Suite) -> None:
-        dlg = SuiteEditor(suite, self.state.boards, self.state.releases, self)
-        if dlg.exec():
-            self.state.suites.upsert(dlg.suite)
-            self.state.suites_edited(f"Save {terms.set_} {dlg.suite.name}")
-            self._fill()
-
-    def _new(self) -> None:
-        self._open_editor(Suite(id="", name=""))
-
-    def _edit(self) -> None:
-        s = self._current()
-        if s:
-            self._open_editor(Suite(**{**s.__dict__, "versions": dict(s.versions)}))
-
-    def _activate(self) -> None:
-        s = self._current()
-        if s:
-            self.state.suites.set_active(s.id)
-            self.state.suites_edited(f"Activate {terms.set_} {s.name}")
-            self._fill()
-
-    def _delete(self) -> None:
-        s = self._current()
-        if s and QMessageBox.question(self, "Delete", f"Delete the {s.name} {terms.set_}?") == QMessageBox.Yes:
-            self.state.suites.delete(s.id)
-            self.state.suites_edited(f"Delete {terms.set_} {s.name}")
-            self._fill()
-
-    def _snapshot(self) -> None:
-        versions = {}
-        for b in self.state.boards:
-            cur = self.state.history.current(b.id)
-            versions[b.id] = cur.tag if cur else IGNORE
-        self._open_editor(Suite(id="", name="", versions=versions))
-
-
-# --------------------------------------------------------------------------- history
-
-
-class HistoryDialog(QDialog):
-    """Every flash on every board, newest first, from this PC and the team."""
-
-    def __init__(self, state, parent=None):
-        super().__init__(parent)
-        self.state = state
-        self.setWindowTitle("Flash history")
-        self.resize(860, 520)
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(20, 18, 20, 16)
-        names = {b.id: b.name for b in state.boards}
-        recs = state.history.recent(1000)
-        cols = ["When", "Board", "Version", "Result", "Link", "By", "Message"]
-        self.table = QTableWidget(len(recs), len(cols))
-        self.table.setHorizontalHeaderLabels(cols)
-        self.table.verticalHeader().hide()
-        self.table.setShowGrid(False)
-        self.table.setEditTriggers(QTableWidget.NoEditTriggers)
-        self.table.setSelectionMode(QTableWidget.NoSelection)
-        self.table.horizontalHeader().setSectionResizeMode(6, QHeaderView.Stretch)
-        for i, r in enumerate(recs):
-            vals = [r.finished_at.astimezone().strftime("%d %b %Y  %H:%M"), names.get(r.board_id, r.board_id),
-                    r.tag, "Verified" if r.success else "Failed",
-                    {"can": "CAN-S"}.get(r.transport, r.transport.upper()), f"{r.user} on {r.host}", r.message]
-            for c, v in enumerate(vals):
-                it = QTableWidgetItem(v)
-                if c == 3:
-                    it.setForeground(QColor("#34c759" if r.success else "#ff5a52"))
-                if c == 2:
-                    it.setToolTip(f"SHA-256 {r.sha256}")
-                self.table.setItem(i, c, it)
-        self.table.resizeColumnsToContents()
-        self.table.horizontalHeader().setSectionResizeMode(6, QHeaderView.Stretch)
-        lay.addWidget(self.table, 1)
-        if not recs:
-            empty = QLabel("No flashes recorded yet.")
-            empty.setObjectName("muted")
-            lay.addWidget(empty)
-        row = QHBoxLayout()
-        export = QPushButton("Export CSV…")
-        export.clicked.connect(self._export)
-        row.addWidget(export)
-        row.addStretch()
-        close = QPushButton("Close")
-        close.clicked.connect(self.accept)
-        row.addWidget(close)
-        lay.addLayout(row)
-
-    def _export(self) -> None:
-        path, _ = QFileDialog.getSaveFileName(self, "Export flash history", "flash-history.csv", "CSV (*.csv)")
-        if path:
-            self.state.history.export_csv(path)
+def _first_line_of(r) -> str:
+    msg = (getattr(r, "message", "") or getattr(r, "body", "") or "").strip().splitlines()
+    text = msg[0] if msg else ""
+    return text if len(text) <= 48 else text[:47] + "…"

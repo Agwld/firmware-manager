@@ -19,6 +19,10 @@ class FlashCancelled(FlashError):
     pass
 
 
+class NotConnected(FlashError):
+    """The board's bootloader never answered: unpowered, unplugged or on another bus."""
+
+
 @dataclass
 class FlashJob:
     board: Board
@@ -60,7 +64,7 @@ class PrintReporter:
 
 
 def openblt_search_dirs(settings: Settings) -> list[Path]:
-    """Folders that may hold libopenblt / BootCommander, most specific first."""
+    """Folders that may hold libopenblt, most specific first."""
     dirs: list[Path] = []
     if settings.openblt_dir:
         dirs.append(Path(settings.openblt_dir))

@@ -74,7 +74,7 @@ class Board:
     links: list[str] = field(default_factory=lambda: ["can", "usb"])  # how it can be flashed
 
     def supports(self, transport: str) -> bool:
-        return transport in self.links
+        return transport == "stlink" or transport in self.links   # every board has SWD
 
     @property
     def can_slot(self) -> int | None:
@@ -209,17 +209,68 @@ KNOWN_CAN_DEVICES = [
 ]
 
 TRANSPORTS = [
-    ("can", "CAN (car umbilical)"),
-    ("usb", "USB (direct to board)"),
-    ("rs232", "Serial / UART"),
-    ("net", "TCP/IP (Wi-Fi, for future OTA)"),
+    ("can", "CAN"),
+    ("usb", "USB"),
+    ("rs232", "Serial"),
+    ("net", "OTA"),
+    ("stlink", "ST-Link"),
 ]
+
+# How a history record says a board was programmed: the links, plus one for versions someone
+# programmed without the app (an ST-Link from the IDE) and recorded afterwards from the board.
+EXTERNAL = "external"
+LINK_NAMES = {**dict(TRANSPORTS), EXTERNAL: "Outside the app"}
 
 BACKENDS = [
     ("libopenblt", "LibOpenBLT (built in)"),
-    ("bootcommander", "BootCommander.exe"),
     ("simulated", "Simulated (no hardware)"),
 ]
+
+
+# The team's shared state repo. Only changeable in developer settings.
+DEFAULT_STATE_REPO = "Agwld/sufst-car-state"
+
+
+def _dpapi(data: bytes, encrypt: bool) -> bytes:
+    """Windows DPAPI: encrypt/decrypt with the signed-in Windows account's key."""
+    import ctypes
+    from ctypes import wintypes
+
+    class Blob(ctypes.Structure):
+        _fields_ = [("cbData", wintypes.DWORD), ("pbData", ctypes.POINTER(ctypes.c_char))]
+
+    buf = ctypes.create_string_buffer(data, len(data))
+    src, out = Blob(len(data), ctypes.cast(buf, ctypes.POINTER(ctypes.c_char))), Blob()
+    fn = ctypes.windll.crypt32.CryptProtectData if encrypt else ctypes.windll.crypt32.CryptUnprotectData
+    if not fn(ctypes.byref(src), None, None, None, None, 0x1, ctypes.byref(out)):   # 0x1: no UI
+        raise OSError("DPAPI failed")
+    try:
+        return ctypes.string_at(out.pbData, out.cbData)
+    finally:
+        ctypes.windll.kernel32.LocalFree(out.pbData)
+
+
+def protect(token: str) -> str:
+    """The token sealed for this Windows account (base64), or "" where that isn't available:
+    settings.json then never holds a usable GitHub token in plain text."""
+    if not token or sys.platform != "win32":
+        return ""
+    import base64
+    try:
+        return base64.b64encode(_dpapi(token.encode(), True)).decode()
+    except Exception:
+        return ""
+
+
+def unprotect(sealed: str) -> str:
+    """"" if it can't be opened (e.g. settings copied from another PC): sign in again."""
+    if sys.platform != "win32":
+        return ""
+    import base64
+    try:
+        return _dpapi(base64.b64decode(sealed), False).decode()
+    except Exception:
+        return ""
 
 
 @dataclass
@@ -234,12 +285,16 @@ class Settings:
     net_address: str = ""
     net_port: int = 1000
     github_token: str = ""
-    openblt_dir: str = ""  # folder holding libopenblt.dll / BootCommander.exe; blank = bundled
+    github_user: str = ""   # login of the signed-in account, for display
+    openblt_dir: str = ""  # folder holding libopenblt.dll; blank = bundled with the app
     include_prereleases: bool = True
-    state_repo: str = ""      # shared state repo, owner/name; blank = this PC only
+    state_repo: str = DEFAULT_STATE_REPO  # shared state repo, owner/name; blank = this PC only
+    workspaces: dict = field(default_factory=dict)  # board id -> local dev folder (this PC only)
+    developer: bool = False   # shows developer settings (shared repo); click the Settings title 20 times
     state_branch: str = "main"
     timeout_t4_ms: int = 10000
     theme: str = "dark"  # "dark" or "light"
+    ota_kind: str = "wifi"  # OTA over "wifi" (TCP to the board) or "cellular" (not available yet)
 
     @staticmethod
     def path() -> Path:
@@ -255,7 +310,19 @@ class Settings:
         except (OSError, json.JSONDecodeError):
             return cls()
         known = {k: v for k, v in raw.items() if k in cls.__dataclass_fields__}
+        if raw.get("github_token_protected"):
+            known["github_token"] = unprotect(raw["github_token_protected"])
+        # The simulator is for one run (--simulate), never saved: an old copy saved it, which left
+        # that PC in the simulator with no way back from the UI.
+        known["backend"] = "libopenblt"
+        if not known.get("developer") and not known.get("state_repo"):
+            known["state_repo"] = DEFAULT_STATE_REPO  # only developers can turn sharing off or point elsewhere
         return cls(**known)
 
     def save(self) -> None:
-        self.path().write_text(json.dumps(asdict(self), indent=2), encoding="utf-8")
+        data = asdict(self)
+        data["backend"] = "libopenblt"   # see load(): --simulate lasts one run
+        sealed = protect(self.github_token)
+        if sealed:   # Windows: only this Windows account can read the GitHub token back
+            data["github_token"], data["github_token_protected"] = "", sealed
+        self.path().write_text(json.dumps(data, indent=2), encoding="utf-8")
